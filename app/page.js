@@ -8,17 +8,26 @@ const TX_TYPE_DEBT = 'مديونية';
 
 // الصلاحيات الدقيقة العشر (تُطابق قيود CHECK في جدول user_permissions ودالة has_permission).
 // المدير يملكها كلها ضمنياً؛ وتُمنح للموظفين فرادى من شاشة إدارة المستخدمين.
-const PERMISSION_DEFS = [
-  { key: 'reverse_expense',           label: 'عكس قيد مصروف',            desc: 'عكس قيود المصروفات التشغيلية العادية.' },
-  { key: 'reverse_transfer_expense',  label: 'عكس مصروف تحويل',          desc: 'عكس بند مصروف مرتبط بتحويل بنكي (يُعاد المبلغ لمتبقّي التحويل).' },
-  { key: 'reverse_receipt',           label: 'عكس سند قبض',              desc: 'عكس سندات القبض وتصحيح رصيد المحل/المديونية آلياً.' },
-  { key: 'manual_debt',               label: 'إضافة مديونية يدوية',      desc: 'تسجيل مديونيات يدوية على المستأجرين خارج دورة العقود.' },
-  { key: 'renew_override',            label: 'تجاوز شرط التجديد',         desc: 'تجديد العقود رغم وجود متأخرات (تجاوز قيد التجديد الافتراضي).' },
-  { key: 'vacate_override',           label: 'تجاوز شرط الإخلاء',         desc: 'إخلاء المحلات رغم وجود مديونية قائمة على المستأجر.' },
-  { key: 'archive_expired',           label: 'أرشفة كمنتهٍ',              desc: 'أرشفة العقود المنتهية بحالة «أرشيف - منتهي».' },
-  { key: 'manage_expense_categories', label: 'إدارة بنود المصروفات',     desc: 'إضافة/تعديل/تعطيل بنود المصروفات وتخصيصها للموظفين.' },
-  { key: 'manage_bank_accounts',      label: 'إدارة الحسابات البنكية',   desc: 'إضافة/تعديل الحسابات البنكية وتخصيصها للموظفين.' },
-  { key: 'view_audit_log',            label: 'عرض سجل التدقيق',           desc: 'الاطّلاع على سجل التدقيق (audit log) لكل عمليات النظام.' },
+// مُجمَّعة في فئات لتنظيم عرضها في مودال تعديل الصلاحيات.
+const PERMISSION_GROUPS = [
+  { title: '💰 إجراءات مالية حسّاسة', perms: [
+    { key: 'reverse_expense',          label: 'عكس قيد مصروف',       desc: 'عكس قيود المصروفات التشغيلية العادية.' },
+    { key: 'reverse_transfer_expense', label: 'عكس مصروف تحويل',     desc: 'عكس بند مصروف مرتبط بتحويل بنكي (يُعاد المبلغ لمتبقّي التحويل).' },
+    { key: 'reverse_receipt',          label: 'عكس سند قبض',         desc: 'عكس سندات القبض وتصحيح رصيد المحل/المديونية آلياً.' },
+    { key: 'manual_debt',              label: 'إضافة مديونية يدوية', desc: 'تسجيل مديونيات يدوية على المستأجرين خارج دورة العقود.' },
+  ]},
+  { title: '📋 استثناءات العقود', perms: [
+    { key: 'renew_override',  label: 'تجاوز شرط التجديد', desc: 'تجديد العقود رغم وجود متأخرات (تجاوز قيد التجديد الافتراضي).' },
+    { key: 'vacate_override', label: 'تجاوز شرط الإخلاء', desc: 'إخلاء المحلات رغم وجود مديونية قائمة على المستأجر.' },
+    { key: 'archive_expired', label: 'أرشفة كمنتهٍ',      desc: 'أرشفة العقود المنتهية بحالة «أرشيف - منتهي».' },
+  ]},
+  { title: '⚙️ إدارة الإعدادات', perms: [
+    { key: 'manage_expense_categories', label: 'إدارة بنود المصروفات',   desc: 'إضافة/تعديل/تعطيل بنود المصروفات وتخصيصها للموظفين.' },
+    { key: 'manage_bank_accounts',      label: 'إدارة الحسابات البنكية', desc: 'إضافة/تعديل الحسابات البنكية وتخصيصها للموظفين.' },
+  ]},
+  { title: '🔍 الاطّلاع', perms: [
+    { key: 'view_audit_log', label: 'عرض سجل التدقيق', desc: 'الاطّلاع على سجل التدقيق (audit log) لكل عمليات النظام.' },
+  ]},
 ];
 
 const isContractExpired = (endDate) => {
@@ -4120,7 +4129,7 @@ export default function ShubramiSystem() {
 
       {editingUser && (
          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
-            <div className="bg-white border border-slate-300 p-6 rounded-2xl shadow-2xl w-full max-w-md relative">
+            <div className="bg-white border border-slate-300 p-6 rounded-2xl shadow-2xl w-full max-w-md relative max-h-[90vh] overflow-y-auto custom-scrollbar">
                <button onClick={() => setEditingUser(null)} className="absolute top-4 left-5 text-slate-400 hover:text-red-500 text-2xl font-bold transition-colors">&times;</button>
                <h3 className="text-slate-900 font-extrabold mb-2 flex items-center gap-2 text-lg">
                  <span>⚙️</span> تعديل صلاحيات: {editingUser.name}
@@ -4144,21 +4153,26 @@ export default function ShubramiSystem() {
                <p className="text-xs text-slate-500 mb-3 border-b border-slate-200 pb-3 flex items-center gap-2">
                  <span>🔑</span> الصلاحيات الدقيقة (إجراءات حسّاسة تُمنَح فرادى — تُحفظ فور التبديل):
                </p>
-               <div className="flex flex-col gap-2.5 mb-6 bg-amber-50/60 p-4 rounded-xl border border-amber-200">
-                 {PERMISSION_DEFS.map(perm => (
-                   <label key={perm.key} className="flex items-start gap-3 text-sm text-slate-800 cursor-pointer p-2 hover:bg-white rounded transition-colors">
-                     <input
-                       type="checkbox"
-                       checked={editingUserPerms.has(perm.key)}
-                       disabled={permSaving}
-                       onChange={() => handleTogglePermission(perm.key)}
-                       className="w-4 h-4 mt-0.5 text-amber-600 border-slate-300 rounded focus:ring-amber-600 disabled:opacity-50"
-                     />
-                     <span className="flex flex-col">
-                       <span className="font-bold text-slate-800">{perm.label}</span>
-                       <span className="text-[11px] text-slate-500 font-normal">{perm.desc}</span>
-                     </span>
-                   </label>
+               <div className="flex flex-col gap-4 mb-6 bg-amber-50/60 p-4 rounded-xl border border-amber-200">
+                 {PERMISSION_GROUPS.map(group => (
+                   <div key={group.title} className="flex flex-col gap-1.5">
+                     <h4 className="text-[12px] font-extrabold text-amber-800 bg-amber-100/70 border border-amber-200 rounded-lg px-3 py-1.5 mb-1">{group.title}</h4>
+                     {group.perms.map(perm => (
+                       <label key={perm.key} className="flex items-start gap-3 text-sm text-slate-800 cursor-pointer p-2 hover:bg-white rounded transition-colors">
+                         <input
+                           type="checkbox"
+                           checked={editingUserPerms.has(perm.key)}
+                           disabled={permSaving}
+                           onChange={() => handleTogglePermission(perm.key)}
+                           className="w-4 h-4 mt-0.5 text-amber-600 border-slate-300 rounded focus:ring-amber-600 disabled:opacity-50"
+                         />
+                         <span className="flex flex-col">
+                           <span className="font-bold text-slate-800">{perm.label}</span>
+                           <span className="text-[11px] text-slate-500 font-normal">{perm.desc}</span>
+                         </span>
+                       </label>
+                     ))}
+                   </div>
                  ))}
                </div>
 
