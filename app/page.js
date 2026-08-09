@@ -6,6 +6,21 @@ import { supabase } from '../supabaseClient';
 const TX_TYPE_RENT = 'إيجار';
 const TX_TYPE_DEBT = 'مديونية';
 
+// الصلاحيات الدقيقة العشر (تُطابق قيود CHECK في جدول user_permissions ودالة has_permission).
+// المدير يملكها كلها ضمنياً؛ وتُمنح للموظفين فرادى من شاشة إدارة المستخدمين.
+const PERMISSION_DEFS = [
+  { key: 'reverse_expense',           label: 'عكس قيد مصروف',            desc: 'عكس قيود المصروفات التشغيلية العادية.' },
+  { key: 'reverse_transfer_expense',  label: 'عكس مصروف تحويل',          desc: 'عكس بند مصروف مرتبط بتحويل بنكي (يُعاد المبلغ لمتبقّي التحويل).' },
+  { key: 'reverse_receipt',           label: 'عكس سند قبض',              desc: 'عكس سندات القبض وتصحيح رصيد المحل/المديونية آلياً.' },
+  { key: 'manual_debt',               label: 'إضافة مديونية يدوية',      desc: 'تسجيل مديونيات يدوية على المستأجرين خارج دورة العقود.' },
+  { key: 'renew_override',            label: 'تجاوز شرط التجديد',         desc: 'تجديد العقود رغم وجود متأخرات (تجاوز قيد التجديد الافتراضي).' },
+  { key: 'vacate_override',           label: 'تجاوز شرط الإخلاء',         desc: 'إخلاء المحلات رغم وجود مديونية قائمة على المستأجر.' },
+  { key: 'archive_expired',           label: 'أرشفة كمنتهٍ',              desc: 'أرشفة العقود المنتهية بحالة «أرشيف - منتهي».' },
+  { key: 'manage_expense_categories', label: 'إدارة بنود المصروفات',     desc: 'إضافة/تعديل/تعطيل بنود المصروفات وتخصيصها للموظفين.' },
+  { key: 'manage_bank_accounts',      label: 'إدارة الحسابات البنكية',   desc: 'إضافة/تعديل الحسابات البنكية وتخصيصها للموظفين.' },
+  { key: 'view_audit_log',            label: 'عرض سجل التدقيق',           desc: 'الاطّلاع على سجل التدقيق (audit log) لكل عمليات النظام.' },
+];
+
 const isContractExpired = (endDate) => {
   if (!endDate || endDate === "-") return false;
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -373,7 +388,7 @@ const FinancialCollection = ({
   searchReceipt, setSearchReceipt, filterReceiptStatus, setFilterReceiptStatus, filterReceiptYear, setFilterReceiptYear, receiptYears,
   filteredTransactions, filteredTxTargetSum, filteredTxPaidSum, filteredTxRemainingSum,
   printReceipt, printTablePDF, exportToCSV, printInstallmentsPDF,
-  isSaving, currentUser, onReverseReceipt
+  isSaving, currentUser, onReverseReceipt, canReverseReceipt
 }) => {
   const {
     pageItems: pagedTransactions,
@@ -643,7 +658,7 @@ const FinancialCollection = ({
                     </td>
                     <td className="p-3 text-center whitespace-nowrap">
                       {t.status.includes('مغلق') && <button onClick={() => printReceipt(t)} className="bg-blue-100 text-blue-800 border border-blue-300 px-2 py-1 rounded text-[10px] font-bold hover:bg-blue-700 hover:text-white transition-all shadow-sm">طباعة</button>}
-                      {currentUser?.role === "مدير" && !isReversed && !isReversal && (
+                      {canReverseReceipt && !isReversed && !isReversal && (
                         <button onClick={() => onReverseReceipt(t)} className="mr-1 bg-red-100 text-red-800 border border-red-300 px-2 py-1 rounded text-[10px] font-bold hover:bg-red-200 transition-colors">🔄 عكس</button>
                       )}
                     </td>
@@ -682,6 +697,10 @@ export default function ShubramiSystem() {
   const [loading, setLoading] = useState(true);
   const [usersDB, setUsersDB] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
+  // الصلاحيات الدقيقة الممنوحة للمستخدم الحالي (Set من permission_key)
+  const [myPermissions, setMyPermissions] = useState(new Set());
+  // المدير يمرّ على كل شيء ضمنياً؛ غيره حسب الصلاحيات الممنوحة (مطابقٌ لـ has_permission في القاعدة)
+  const hasPerm = (key) => currentUser?.role === "مدير" || myPermissions.has(key);
   // الإغلاق التلقائي عند الخمول
   const [idleWarning, setIdleWarning] = useState(false);
   const [idleCountdown, setIdleCountdown] = useState(60);
@@ -693,6 +712,9 @@ export default function ShubramiSystem() {
   const [authError, setAuthError] = useState("");
 
   const [editingUser, setEditingUser] = useState(null);
+  // الصلاحيات الدقيقة المُحمّلة للمستخدم الجاري تعديله في المودال (Set من permission_key)
+  const [editingUserPerms, setEditingUserPerms] = useState(new Set());
+  const [permSaving, setPermSaving] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
   const [confirmState, setConfirmState] = useState(null);
@@ -1042,16 +1064,24 @@ export default function ShubramiSystem() {
       setCurrentUser(userObj);
       setAuthError("");
 
+      // صلاحيات المستخدم الدقيقة (RLS يسمح بقراءة صفوف الذات)
+      const { data: permRows } = await supabase
+        .from('user_permissions').select('permission_key').eq('user_id', userObj.id);
+      const perms = new Set((permRows || []).map(r => r.permission_key));
+      setMyPermissions(perms);
+      const can = (k) => userObj.role === "مدير" || perms.has(k);
+
       if (userObj.role === "مدير") {
         setActiveTab("dashboard");
         await fetchUsersList();
-        await fetchAuditLogs();
-        await fetchExpenseCategoryAssignments();
-        await fetchBankAccountAssignments();
       } else {
         const allowed = userObj.allowedTabs || [];
         setActiveTab(allowed.length > 0 ? allowed[0] : "");
       }
+      // جلب البيانات الإدارية حسب الصلاحية (لا الدور فقط)
+      if (can('view_audit_log'))            await fetchAuditLogs();
+      if (can('manage_expense_categories')) await fetchExpenseCategoryAssignments();
+      if (can('manage_bank_accounts'))      await fetchBankAccountAssignments();
 
       // بنود المصروفات النشطة/المخصَّصة تُجلب لكل الأدوار — RLS تُرشّحها تلقائياً
       // (المدير يرى الكل، الموظف يرى بنوده فقط)، فلا حاجة لفلترة إضافية هنا.
@@ -1086,6 +1116,7 @@ export default function ShubramiSystem() {
         loadSessionAndData(session);
       } else if (event === "SIGNED_OUT") {
         setCurrentUser(null);
+        setMyPermissions(new Set());
         // مسح مركزي لحقول الدخول عند أي خروج (يدوي/تلقائي) — لا بيانات باقية
         setLoginUser(""); setLoginPass(""); setAuthError("");
         setUsersDB([]);
@@ -1260,6 +1291,45 @@ export default function ShubramiSystem() {
     }
   };
 
+  // عند فتح مودال تعديل موظف: حمّل صلاحياته الدقيقة الحالية (المدير يقرأ الكل عبر RLS).
+  useEffect(() => {
+    if (!editingUser) { setEditingUserPerms(new Set()); return; }
+    let active = true;
+    (async () => {
+      const { data, error } = await supabase
+        .from('user_permissions')
+        .select('permission_key')
+        .eq('user_id', editingUser.id);
+      if (!active) return;
+      if (error) { showToast("تعذّر تحميل الصلاحيات الدقيقة لهذا الموظف.", "error"); return; }
+      setEditingUserPerms(new Set((data || []).map(r => r.permission_key)));
+    })();
+    return () => { active = false; };
+  }, [editingUser?.id]);
+
+  // منح/سحب صلاحية دقيقة لموظف: منح = إدراج صف، سحب = حذف الصف. الكتابة تحت RLS المدير فقط.
+  const handleTogglePermission = async (permKey) => {
+    if (!editingUser || permSaving) return;
+    const has = editingUserPerms.has(permKey);
+    setPermSaving(true);
+    if (has) {
+      const { error } = await supabase
+        .from('user_permissions')
+        .delete()
+        .eq('user_id', editingUser.id)
+        .eq('permission_key', permKey);
+      if (error) { showToast("تعذّر سحب الصلاحية.", "error"); setPermSaving(false); return; }
+      setEditingUserPerms(prev => { const next = new Set(prev); next.delete(permKey); return next; });
+    } else {
+      const { error } = await supabase
+        .from('user_permissions')
+        .insert({ user_id: editingUser.id, permission_key: permKey, granted_by: currentUser.id });
+      if (error) { showToast("تعذّر منح الصلاحية.", "error"); setPermSaving(false); return; }
+      setEditingUserPerms(prev => new Set(prev).add(permKey));
+    }
+    setPermSaving(false);
+  };
+
   // حذف المستخدم يتم عبر Edge Function أيضاً (لحذف حساب Auth فعلياً، لا فقط سجل الصلاحيات)
   const handleDeleteUser = async (id) => {
     if (id === currentUser.id) return showToast("لا يمكنك حذف حسابك وأنت مسجل الدخول به!", "warning");
@@ -1430,7 +1500,7 @@ export default function ShubramiSystem() {
     if (isSaving) return;
     const originalRow = shopsDB.find(s => s.id === editContractId);
     if (!originalRow) return showToast("الرجاء تحديد الكيان أولاً", "warning");
-    if (currentUser?.role !== "مدير") return showToast("🚫 أرشفة العقد المنتهي متاحة لمدير النظام فقط.", "warning");
+    if (!hasPerm('archive_expired')) return showToast("🚫 أرشفة العقد المنتهي تتطلب صلاحية «أرشفة كمنتهٍ».", "warning");
     if (!isContractExpired(originalRow.endDate) || originalRow.status !== "مؤجر") {
       return showToast("🚫 الأرشفة كمنتهٍ متاحة فقط لعقد منتهٍ (تجاوز تاريخه) وحالته «مؤجر».", "warning");
     }
@@ -1524,7 +1594,7 @@ export default function ShubramiSystem() {
 
        let approvedDebtAmount = null;
        if (remainingBalance > 0) {
-          if (currentUser?.role !== "مدير") {
+          if (!hasPerm('vacate_override')) {
              return showToast(`🚫 منع مالي: لا يمكن إخلاء الكيان إلى "${editContractStatus}"!\nيوجد مبلغ متبقي من الإيجار بقيمة (${remainingBalance} ريال).`, "warning");
           }
           if (!editVacateDebtReason.trim()) {
@@ -1618,7 +1688,7 @@ export default function ShubramiSystem() {
       let tenantLeaving = false;
       let adminOverride = false;
       if (remainingBalance > 0) {
-        const isAdmin = currentUser?.role === "مدير";
+        const isAdmin = hasPerm('renew_override'); // خيار التجديد الاستثنائي مع دين
         const debtButtons = [{ label: "يغادر", value: "vacate", style: "danger" }];
         if (isAdmin) {
           debtButtons.push({ label: "🔓 تجديد استثنائي (رغم الدين)", value: "override", style: "warning" });
@@ -3923,9 +3993,10 @@ export default function ShubramiSystem() {
   };
 
   const visibleTabs = allTabs.filter(tab => {
-    if (currentUser?.role === "مدير") return true; 
-    if (tab.adminOnly) return false; 
-    return currentUser?.allowedTabs?.includes(tab.id); 
+    if (currentUser?.role === "مدير") return true;
+    if (tab.id === "audit") return hasPerm('view_audit_log'); // سجل التدقيق صار صلاحية دقيقة
+    if (tab.adminOnly) return false;
+    return currentUser?.allowedTabs?.includes(tab.id);
   });
 
   if (loading) {
@@ -4069,9 +4140,30 @@ export default function ShubramiSystem() {
                    </label>
                  ))}
                </div>
-               
+
+               <p className="text-xs text-slate-500 mb-3 border-b border-slate-200 pb-3 flex items-center gap-2">
+                 <span>🔑</span> الصلاحيات الدقيقة (إجراءات حسّاسة تُمنَح فرادى — تُحفظ فور التبديل):
+               </p>
+               <div className="flex flex-col gap-2.5 mb-6 bg-amber-50/60 p-4 rounded-xl border border-amber-200">
+                 {PERMISSION_DEFS.map(perm => (
+                   <label key={perm.key} className="flex items-start gap-3 text-sm text-slate-800 cursor-pointer p-2 hover:bg-white rounded transition-colors">
+                     <input
+                       type="checkbox"
+                       checked={editingUserPerms.has(perm.key)}
+                       disabled={permSaving}
+                       onChange={() => handleTogglePermission(perm.key)}
+                       className="w-4 h-4 mt-0.5 text-amber-600 border-slate-300 rounded focus:ring-amber-600 disabled:opacity-50"
+                     />
+                     <span className="flex flex-col">
+                       <span className="font-bold text-slate-800">{perm.label}</span>
+                       <span className="text-[11px] text-slate-500 font-normal">{perm.desc}</span>
+                     </span>
+                   </label>
+                 ))}
+               </div>
+
                <button onClick={handleSaveEditedPermissions} className="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-2.5 rounded-lg text-sm shadow-md transition-colors">
-                  حفظ التعديلات
+                  حفظ الشاشات المسموحة
                </button>
             </div>
          </div>
@@ -4319,7 +4411,7 @@ export default function ShubramiSystem() {
                              const remainingBalance = s.annualRent - s.collected;
                              const displayName = s.isGroupMain ? `${s.tenant} (${(s.groupShops||[]).join('، ')})` : `${s.tenant} (${s.shopNumber})`;
                              const isDebtBlocked = isExpired && remainingBalance > 0;
-                             const isAdminUser = currentUser?.role === "مدير";
+                             const isAdminUser = hasPerm('renew_override') || hasPerm('vacate_override');
                              const statusLabel = isDebtBlocked
                                ? (isAdminUser
                                    ? '⚠️ منتهي ومديون - (متاح للمدير: تجديد استثنائي أو مغادرة)'
@@ -4350,7 +4442,7 @@ export default function ShubramiSystem() {
                          </div>
                        )}
 
-                       {currentUser?.role === "مدير" && editContractId && isContractExpired(shopsDB.find(s=>s.id===editContractId)?.endDate) && shopsDB.find(s=>s.id===editContractId)?.status === "مؤجر" && (
+                       {hasPerm('archive_expired') && editContractId && isContractExpired(shopsDB.find(s=>s.id===editContractId)?.endDate) && shopsDB.find(s=>s.id===editContractId)?.status === "مؤجر" && (
                          <div className="md:col-span-2">
                            <button type="button" onClick={handleArchiveAsExpired} disabled={isSaving} className="w-full bg-slate-700 hover:bg-slate-800 text-white font-bold py-2.5 rounded-lg text-sm shadow-md transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
                              {isSaving ? "جارٍ الأرشفة..." : "🗄️ أرشفة كمنتهٍ (دون تجديد)"}
@@ -4375,7 +4467,7 @@ export default function ShubramiSystem() {
                        )}
 
                        {editContractId && editContractStatus !== "مؤجر" && !isContractExpired(shopsDB.find(s=>s.id===editContractId)?.endDate) &&
-                        currentUser?.role === "مدير" &&
+                        hasPerm('vacate_override') &&
                         ((shopsDB.find(s=>s.id===editContractId)?.annualRent || 0) - (shopsDB.find(s=>s.id===editContractId)?.collected || 0)) > 0 && (
                          <div className="md:col-span-2 p-3 bg-amber-50 rounded-lg border border-amber-300">
                            <p className="text-xs font-bold text-amber-800 mb-2">⚠️ استثناء إداري: يوجد متبقٍ ({((shopsDB.find(s=>s.id===editContractId)?.annualRent || 0) - (shopsDB.find(s=>s.id===editContractId)?.collected || 0)).toLocaleString()} ريال). حدّد المبلغ المعتمد كدين:</p>
@@ -5221,7 +5313,7 @@ export default function ShubramiSystem() {
                  </div>
                )}
 
-               {activeTab === "audit" && currentUser.role === "مدير" && (
+               {activeTab === "audit" && hasPerm('view_audit_log') && (
                  <div className="bg-white rounded-xl p-7 shadow-md border border-slate-300 border-t-4 border-t-slate-500 animate-fade-in text-sm">
                    <h3 className="text-base font-bold text-slate-900 mb-4">📜 سجل التدقيق (للقراءة فقط - غير قابل للتغيير)</h3>
 
@@ -5336,6 +5428,7 @@ export default function ShubramiSystem() {
                         isSaving={isSaving}
                         currentUser={currentUser}
                         onReverseReceipt={(t) => { setReversingReceipt(t); setReversalReasonInput(""); }}
+                        canReverseReceipt={hasPerm('reverse_receipt')}
                     />
                  </div>
                )}
@@ -5344,7 +5437,7 @@ export default function ShubramiSystem() {
                  <div className="bg-white rounded-xl p-7 shadow-md border border-slate-300 border-t-4 border-t-red-600 animate-fade-in text-sm">
                    <div className="flex gap-4 mb-6 border-b border-slate-200 pb-2">
                      <button onClick={() => setDebtSubTab("pay")} className={`px-3 py-1.5 font-bold transition-colors ${debtSubTab === "pay" ? "text-blue-700 border-b-2 border-blue-700" : "text-slate-600 hover:text-blue-700"}`}>💰 سداد مديونية مستحقة</button>
-                     {currentUser?.role === "مدير" && (
+                     {hasPerm('manual_debt') && (
                        <button onClick={() => setDebtSubTab("new")} className={`px-3 py-1.5 font-bold transition-colors ${debtSubTab === "new" ? "text-blue-700 border-b-2 border-blue-700" : "text-slate-600 hover:text-blue-700"}`}>✍️ إدراج مديونية يدوية</button>
                      )}
                    </div>
@@ -5382,7 +5475,7 @@ export default function ShubramiSystem() {
                       </form>
                    )}
 
-                   {debtSubTab === "new" && currentUser?.role === "مدير" && (
+                   {debtSubTab === "new" && hasPerm('manual_debt') && (
                       <form onSubmit={handleDebt} className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
                          <div>
                            <label className="block mb-1.5 font-semibold text-slate-800 text-xs">السنة المالية:</label>
@@ -5526,10 +5619,10 @@ export default function ShubramiSystem() {
                  <div className="bg-white rounded-xl p-7 shadow-md border border-slate-300 border-t-4 border-t-amber-500 animate-fade-in text-sm">
                    <div className="flex gap-4 mb-6 border-b border-slate-200 pb-2">
                      <button onClick={() => setExpenseSubTab("log")} className={`px-3 py-1.5 font-bold transition-colors ${expenseSubTab === "log" ? "text-blue-700 border-b-2 border-blue-700" : "text-slate-600 hover:text-blue-700"}`}>📋 سجل المصروفات</button>
-                     {currentUser?.role === "مدير" && (
+                     {hasPerm('manage_expense_categories') && (
                        <button onClick={() => setExpenseSubTab("categories")} className={`px-3 py-1.5 font-bold transition-colors ${expenseSubTab === "categories" ? "text-blue-700 border-b-2 border-blue-700" : "text-slate-600 hover:text-blue-700"}`}>🗂️ إدارة البنود</button>
                      )}
-                     {currentUser?.role === "مدير" && (
+                     {hasPerm('manage_bank_accounts') && (
                        <button onClick={() => setExpenseSubTab("banks")} className={`px-3 py-1.5 font-bold transition-colors ${expenseSubTab === "banks" ? "text-blue-700 border-b-2 border-blue-700" : "text-slate-600 hover:text-blue-700"}`}>🏦 الحسابات البنكية</button>
                      )}
                      <button onClick={() => setExpenseSubTab("transfers")} className={`px-3 py-1.5 font-bold transition-colors ${expenseSubTab === "transfers" ? "text-blue-700 border-b-2 border-blue-700" : "text-slate-600 hover:text-blue-700"}`}>🔀 التحويلات</button>
@@ -5631,7 +5724,7 @@ export default function ShubramiSystem() {
                         <div className="min-w-[160px]">
                           <select className="w-full rounded-lg border border-slate-400 p-2 bg-white text-slate-900 outline-none text-xs" value={expCategoryFilter} onChange={(e) => setExpCategoryFilter(e.target.value)}>
                             <option value="الكل">البند (الكل)</option>
-                            {expenseCategoriesDB.filter(c => currentUser?.role === "مدير" || c.is_active).map(c => (
+                            {expenseCategoriesDB.filter(c => hasPerm('manage_expense_categories') || c.is_active).map(c => (
                               <option key={c.id} value={c.id}>{c.name}{!c.is_active ? " ⛔ معطّل" : ""}</option>
                             ))}
                           </select>
@@ -5656,8 +5749,8 @@ export default function ShubramiSystem() {
                            <th className="p-3.5 text-slate-900">المبلغ</th>
                            <th className="p-3.5">طريقة الصرف</th>
                            <th className="p-3.5">ملاحظات</th>
-                           {currentUser?.role === "مدير" && (<th className="p-3.5">الموظف المنفّذ</th>)}
-                           {currentUser?.role === "مدير" && (<th className="p-3.5">الإجراءات</th>)}
+                           {(hasPerm('reverse_expense') || hasPerm('reverse_transfer_expense')) && (<th className="p-3.5">الموظف المنفّذ</th>)}
+                           {(hasPerm('reverse_expense') || hasPerm('reverse_transfer_expense')) && (<th className="p-3.5">الإجراءات</th>)}
                          </tr>
                        </thead>
                        <tbody>
@@ -5686,12 +5779,12 @@ export default function ShubramiSystem() {
                                )}
                              </td>
                              <td className="p-3 text-slate-600">{e.notes}</td>
-                             {currentUser?.role === "مدير" && (
+                             {(hasPerm('reverse_expense') || hasPerm('reverse_transfer_expense')) && (
                                <td className="p-3 text-slate-600">{usersDB.find(u => u.id === e.created_by)?.name || "-"}</td>
                              )}
-                             {currentUser?.role === "مدير" && (
+                             {(hasPerm('reverse_expense') || hasPerm('reverse_transfer_expense')) && (
                                <td className="p-3">
-                                 {!e.is_reversed && !isReversalRow && (
+                                 {!e.is_reversed && !isReversalRow && (e.transfer_id ? hasPerm('reverse_transfer_expense') : hasPerm('reverse_expense')) && (
                                    <button onClick={() => { setReversingExpense(e); setReversalReasonInput(""); }} className="text-[11px] font-bold px-2 py-1 rounded bg-red-100 text-red-800 border border-red-300 hover:bg-red-200 transition-colors">🔄 عكس القيد</button>
                                  )}
                                </td>
@@ -5700,7 +5793,7 @@ export default function ShubramiSystem() {
                            );
                          })}
                          {filteredExpenses.length === 0 && (
-                            <tr><td colSpan={currentUser?.role === "مدير" ? 7 : 5} className="p-5 text-center text-slate-500">لا توجد مصروفات مسجلة.</td></tr>
+                            <tr><td colSpan={(hasPerm('reverse_expense') || hasPerm('reverse_transfer_expense')) ? 7 : 5} className="p-5 text-center text-slate-500">لا توجد مصروفات مسجلة.</td></tr>
                          )}
                        </tbody>
                      </table>
@@ -5714,7 +5807,7 @@ export default function ShubramiSystem() {
                      </>
                    )}
 
-                   {expenseSubTab === "categories" && currentUser?.role === "مدير" && (
+                   {expenseSubTab === "categories" && hasPerm('manage_expense_categories') && (
                      <>
                        <form onSubmit={handleAddExpenseCategory} className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
                          <div className="md:col-span-2">
@@ -5788,7 +5881,7 @@ export default function ShubramiSystem() {
                      </>
                    )}
 
-                   {expenseSubTab === "banks" && currentUser?.role === "مدير" && (
+                   {expenseSubTab === "banks" && hasPerm('manage_bank_accounts') && (
                      <>
                        <form onSubmit={handleAddBankAccount} className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
                          <div>
@@ -6046,7 +6139,7 @@ export default function ShubramiSystem() {
                      <div className="p-3 bg-amber-50 rounded-lg border border-amber-300 mb-4">
                        <p className="text-[11px] text-amber-700 font-bold">⚠️ سيبقى المصروف الأصلي كما هو ويُعلَّم "معكوس"، ويُنشأ قيد عكسي بالسالب بنفس التاريخ — فيصبح صافي أثرهما صفراً. لا يمكن التراجع عن هذا الإجراء.</p>
                        {reversingExpense.transfer_id && (
-                         <p className="text-[11px] text-blue-700 font-bold mt-2">🔀 هذا البند مصروف من تحويل — سيُعاد مبلغه إلى متبقّي التحويل {reversingExpense.transfer_id} ويُعاد فتحه إن كان مكتملاً. (متاح للمدير فقط.)</p>
+                         <p className="text-[11px] text-blue-700 font-bold mt-2">🔀 هذا البند مصروف من تحويل — سيُعاد مبلغه إلى متبقّي التحويل {reversingExpense.transfer_id} ويُعاد فتحه إن كان مكتملاً. (يتطلب صلاحية «عكس مصروف تحويل».)</p>
                        )}
                      </div>
                      <label className="block mb-1.5 font-semibold text-slate-800 text-xs">سبب العكس (إلزامي):</label>
