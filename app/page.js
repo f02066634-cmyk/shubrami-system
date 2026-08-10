@@ -1304,10 +1304,12 @@ export default function ShubramiSystem() {
     return { ...inst, statusText };
   });
 
+  // الدَّين المحسوب يقتصر على العقود الحيّة المنتهية (مؤجر + تجاوز التاريخ). فور الأرشفة
+  // كمنتهٍ، تُنشئ rpc_vacate_contract صف debts مخزّناً للمتبقّي (D-…)، فيصبح هو المصدر
+  // الموثوق (قابل للتحصيل/الجدولة) — فلا نُعيد احتساب المحل المؤرشف هنا تفادياً للازدواج.
   const expiredShopsDebts = shopsDB
     .filter(s =>
-      (s.status === "أرشيف - منتهي" || (s.status === "مؤجر" && isContractExpired(s.endDate)))
-      && s.annualRent > s.collected
+      s.status === "مؤجر" && isContractExpired(s.endDate) && s.annualRent > s.collected
     )
     .map(s => {
       const displayName = s.isGroupMain ? `${s.tenant} (${(s.groupShops || []).join('، ')})` : `${s.tenant} (${s.shopNumber})`;
@@ -1316,14 +1318,11 @@ export default function ShubramiSystem() {
         label: s.shopNumber,
         year: s.endDate,
         tenant: displayName,
-        details: s.status === "مؤجر"
-          ? `إيجار متبقٍ على عقد ساري منتهي التاريخ - ${s.shopNumber}`
-          : `إيجار متبقٍ على عقد مؤرشف - ${s.shopNumber}`,
+        details: `إيجار متبقٍ على عقد ساري منتهي التاريخ - ${s.shopNumber}`,
         amount: s.annualRent - s.collected,
         originalAmount: s.annualRent,
         collectedAmount: s.collected,
-        isShopDebt: true,
-        debtType: s.status === "مؤجر" ? "active-expired" : "archived"
+        isShopDebt: true
       };
     });
 
@@ -3862,9 +3861,7 @@ export default function ShubramiSystem() {
       title = "تقرير المتأخرات المستحقة";
       periodLabel = "وضع حالي";
 
-      const makeTypeLabel = (d) => d.isShopDebt
-        ? (d.debtType === "active-expired" ? "إيجار عقد منتهٍ" : "إيجار مؤرشف")
-        : "دين مستقل";
+      const makeTypeLabel = (d) => d.isShopDebt ? "إيجار عقد منتهٍ" : "دين مستقل";
 
       let arrearsTable;
       if (!rptArrearsGroup) {
@@ -5164,9 +5161,7 @@ export default function ShubramiSystem() {
                                    <td className="p-3 whitespace-nowrap">{d.year || "-"}</td>
                                    <td className="p-3">
                                      {d.isShopDebt
-                                       ? d.debtType === "active-expired"
-                                         ? <span className="bg-red-100 text-red-700 border border-red-200 px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">إيجار عقد منتهٍ</span>
-                                         : <span className="bg-amber-100 text-amber-700 border border-amber-200 px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">إيجار مؤرشف</span>
+                                       ? <span className="bg-red-100 text-red-700 border border-red-200 px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">إيجار عقد منتهٍ</span>
                                        : <span className="bg-blue-100 text-blue-700 border border-blue-200 px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">دين مستقل</span>
                                      }
                                    </td>
@@ -5200,9 +5195,7 @@ export default function ShubramiSystem() {
                                    <div key={j} className="flex items-center justify-between px-4 py-2.5 text-xs hover:bg-slate-50 transition-colors gap-3">
                                      <div className="flex items-center gap-2 min-w-0">
                                        {d.isShopDebt
-                                         ? d.debtType === "active-expired"
-                                           ? <span className="bg-red-100 text-red-700 border border-red-200 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap flex-shrink-0">إيجار منتهٍ</span>
-                                           : <span className="bg-amber-100 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap flex-shrink-0">إيجار مؤرشف</span>
+                                         ? <span className="bg-red-100 text-red-700 border border-red-200 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap flex-shrink-0">إيجار منتهٍ</span>
                                          : <span className="bg-blue-100 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap flex-shrink-0">دين مستقل</span>
                                        }
                                        <span className="text-slate-500 truncate">{d.details || (d.isShopDebt ? `محل ${d.label}` : "-")}</span>
@@ -5494,12 +5487,8 @@ export default function ShubramiSystem() {
                                <td className="p-3 text-slate-700">{d.tenant}</td>
                                <td className="p-3 text-slate-600 max-w-[180px]">
                                  {d.isShopDebt && (
-                                   <span className={`inline-block text-[10px] font-bold px-1.5 py-0.5 rounded mb-1 ${
-                                     d.debtType === "active-expired"
-                                       ? "bg-amber-100 text-amber-700 border border-amber-200"
-                                       : "bg-slate-100 text-slate-600 border border-slate-300"
-                                   }`}>
-                                     {d.debtType === "active-expired" ? "⏰ إيجار منتهٍ" : "📁 أرشيف"}
+                                   <span className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded mb-1 bg-amber-100 text-amber-700 border border-amber-200">
+                                     ⏰ إيجار منتهٍ
                                    </span>
                                  )}
                                  <div className="truncate">{d.details}</div>
