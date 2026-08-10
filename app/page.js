@@ -1092,6 +1092,13 @@ export default function ShubramiSystem() {
       if (can('manage_expense_categories')) await fetchExpenseCategoryAssignments();
       if (can('manage_bank_accounts'))      await fetchBankAccountAssignments();
 
+      // حامل صلاحية إدارة البنود/الحسابات يحتاج قائمة المستخدمين لعرض أسماء الموظفين المخصّصين
+      // (وللإسناد في مودالات التخصيص). المدير جلبها أصلاً أعلاه، والموظف العادي بلا صلاحية
+      // يبقى usersDB فارغاً فيظل معزولاً — سياسة profiles تُرجع صفّه فقط.
+      if (userObj.role !== "مدير" && (can('manage_expense_categories') || can('manage_bank_accounts'))) {
+        await fetchUsersList();
+      }
+
       // بنود المصروفات النشطة/المخصَّصة تُجلب لكل الأدوار — RLS تُرشّحها تلقائياً
       // (المدير يرى الكل، الموظف يرى بنوده فقط)، فلا حاجة لفلترة إضافية هنا.
       await fetchExpenseCategories();

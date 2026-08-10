@@ -173,9 +173,14 @@ CREATE POLICY "installments select" ON public.installments
   USING (auth.uid() IS NOT NULL);
 
 -- ------------------------------- profiles -----------------------------------
+-- القراءة: المستخدم يرى صفّه، والمدير يرى الكل. ويُوسَّع لحاملي صلاحيتَي الإدارة
+-- (manage_expense_categories / manage_bank_accounts) كي يروا أسماء الموظفين المخصّصين
+-- للبنود/الحسابات — الموظف بلا صلاحية يبقى معزولاً (صفّه فقط). UPDATE/DELETE بلا مساس.
 CREATE POLICY "select own or admin" ON public.profiles
   FOR SELECT TO public
-  USING ((id = auth.uid()) OR is_admin());
+  USING ((id = auth.uid()) OR is_admin()
+    OR has_permission('manage_expense_categories')
+    OR has_permission('manage_bank_accounts'));
 
 CREATE POLICY "admin update profiles" ON public.profiles
   FOR UPDATE TO public
