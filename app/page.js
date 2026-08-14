@@ -4674,7 +4674,12 @@ export default function ShubramiSystem() {
                              <td className="p-3 font-bold text-slate-900">{s.tenant}</td>
                              <td className="p-3 font-bold text-blue-700">{s.ejarNumber}</td>
                              <td className="p-3">{s.startDate}</td>
-                             <td className="p-3">{s.endDate}</td>
+                             <td className="p-3">
+                               {s.endDate}
+                               {s.actual_end_date && s.actual_end_date !== s.endDate && (
+                                 <span className="block mt-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5 whitespace-nowrap">🚪 المغادرة الفعلية: {s.actual_end_date}</span>
+                               )}
+                             </td>
                              <td className="p-3">{(s.annualRent || 0).toLocaleString()}</td>
                              <td className="p-3 text-teal-700 font-bold">{(s.collected || 0).toLocaleString()}</td>
                              <td className="p-3">
