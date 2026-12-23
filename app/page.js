@@ -4849,7 +4849,7 @@ export default function ShubramiSystem() {
                                  <span>🏬 عدد المحلات: <b>{g.allShops.length}</b></span>
                                  <span>📐 إجمالي المساحة: <b>{g.totalArea > 0 ? `${g.totalArea.toLocaleString()} م²` : "—"}</b></span>
                                  <span>💰 القيمة الإجمالية للإيجار: <b>{g.totalAnnualRent.toLocaleString()} ر.س</b></span>
-                                 <span>📊 سعر المتر للكيان: <b>{g.totalArea > 0 ? `${(g.totalAnnualRent / g.totalArea).toLocaleString(undefined, { maximumFractionDigits: 2 })} ر.س/م²` : "—"}</b></span>
+                                 <span>📊 سعر المتر للكيان: <b>{fmtPricePerMeter(shopPricePerMeter(g.totalAnnualRent, g.totalArea, false))}</b></span>
                                </div>
                              </div>
                            ))}
@@ -4885,7 +4885,14 @@ export default function ShubramiSystem() {
                                    ? stmtCurrentShops.find(s2 => s2.entity_id === s.entity_id && s2.status === "مؤجر")
                                    : null;
                                  const areaNum = Number(s.area) || 0;
-                                 const pricePerM = shopPricePerMeter(s.annualRent, s.area, !!mainShop);
+                                 // سعر المتر: المدمج → شرطة؛ صف كيان متعدد المحلات → سعر الكيان الموحّد
+                                 // (إجمالي الإيجار ÷ إجمالي المساحة، نفس قيمة الملخّص)؛ الفردي → إيجاره ÷ مساحته.
+                                 const entityGrp = stmtEntityGroups.find(g => g.allShops.includes(s.shopNumber));
+                                 const pricePerM = s.status === "مدمج"
+                                   ? null
+                                   : (entityGrp && entityGrp.allShops.length > 1)
+                                     ? shopPricePerMeter(entityGrp.totalAnnualRent, entityGrp.totalArea, false)
+                                     : shopPricePerMeter(s.annualRent, s.area, false);
                                  return (
                                    <tr key={s.id} className={`border-b border-slate-200 hover:bg-slate-50 transition-colors ${i % 2 === 1 ? "bg-slate-50/60" : ""}`}>
                                      <td className="p-3 font-bold text-slate-900">{s.shopNumber}</td>
