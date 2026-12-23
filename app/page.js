@@ -70,6 +70,12 @@ const entityPricePerMeter = (shop, pool) => {
 // إجمالي مساحة كيان محلٍ ما (مجموع مساحات كل أعضائه) — للمحل الفردي = مساحته.
 const entityTotalArea = (shop, pool) =>
   entityMembersOf(shop, pool).reduce((sum, s) => sum + (Number(s.area) || 0), 0);
+// نص حالة المحل الموحّد (نفسه في الشاشة والطباعة).
+const shopStatusLabel = (status, expired) =>
+  status === "مؤجر" ? (expired ? "⏳ منتهي" : "✅ ساري")
+  : status === "مدمج" ? "🔗 مدمج"
+  : status === "شاغر" ? "📭 شاغر"
+  : (status || "-");
 
 // ==================== Pagination موحّد لكل الجداول ====================
 function usePagination(items, resetDeps = [], defaultPageSize = 25) {
@@ -3217,12 +3223,24 @@ export default function ShubramiSystem() {
     const out = [];
     const pushGroup = (entityId, mainShop, members) => {
       members.forEach(s => used.add(s.id));
+      const mainRow = members.find(s => s.status === "مؤجر") || members[0];
+      const totalAnnualRent = members.reduce((sum, s) => sum + (s.annualRent || 0), 0);
+      const totalArea = members.reduce((sum, s) => sum + (Number(s.area) || 0), 0);
+      const totalCollected = members.reduce((sum, s) => sum + (s.collected || 0), 0);
       out.push({
         entityId,
         mainShop,
         allShops: members.map(s => s.shopNumber),
-        totalAnnualRent: members.reduce((sum, s) => sum + (s.annualRent || 0), 0),
-        totalArea: members.reduce((sum, s) => sum + (Number(s.area) || 0), 0),
+        totalAnnualRent,
+        totalArea,
+        totalCollected,
+        totalRemaining: Math.max(0, totalAnnualRent - totalCollected),
+        startDate: mainRow?.startDate || "-",
+        endDate: mainRow?.endDate || "-",
+        expired: isContractExpired(mainRow?.endDate),
+        pricePerMeter: shopPricePerMeter(totalAnnualRent, totalArea, false),
+        // تفصيل كل محل (ديناميكي لأي عدد): رقم + مساحته المنفردة + حالته
+        shops: members.map(s => ({ shopNumber: s.shopNumber, area: Number(s.area) || 0, status: s.status })),
       });
     };
     // المحلات الرئيسية (واجهة الكيان) تقود التجميع؛ أعضاؤها = نفس entity_id أو ضمن groupShops
@@ -3765,52 +3783,42 @@ export default function ShubramiSystem() {
     const periodLabel = stmtTxYear === "الكل" ? "جميع السنوات" : `سنة ${stmtTxYear}`;
     const e = escapeHtml;
 
-    const currentShopsRows = stmtCurrentShops.length === 0
-      ? `<tr><td colspan="10" class="no-data">لا توجد عقود حالية.</td></tr>`
-      : stmtCurrentShops.map(s => {
-          const bal = Math.max(0, (s.annualRent || 0) - (s.collected || 0));
-          const expired = isContractExpired(s.endDate);
-          // نفس منطق الشاشة حرفياً: المحل المدمج يُنسب إلى رئيسي كيانه
-          const mainShop = s.status === "مدمج" && s.entity_id
-            ? stmtCurrentShops.find(s2 => s2.entity_id === s.entity_id && s2.status === "مؤجر")
-            : null;
-          const areaNum = Number(s.area) || 0; // المساحة المنفردة لكل محل (كما الشاشة)
-          const price = fmtPricePerMeter(entityPricePerMeter(s, stmtCurrentShops)); // سعر الكيان للرئيسي، المدمج شرطة
-          // خلايا الإيجار/المحصّل/المتبقي: للمدمج خلية واحدة «ضمن كيان» (نفس نص الشاشة)
-          const rentCells = mainShop
-            ? `<td colspan="3" class="text-blue">🔗 ضمن كيان — محسوب في ${e(mainShop.shopNumber)}</td>`
-            : `<td>${(s.annualRent || 0).toLocaleString()} ريال</td>
-               <td class="text-teal">${(s.collected || 0).toLocaleString()} ريال</td>
-               <td class="${bal > 0 ? "text-red" : "text-gray"}">${bal.toLocaleString()} ريال</td>`;
-          // الحالة: نفس نصوص الشاشة
-          const statusTxt = s.status === "مؤجر" ? (expired ? "⏳ منتهي" : "✅ ساري")
-            : s.status === "مدمج" ? "🔗 مدمج"
-            : s.status === "شاغر" ? "📭 شاغر"
-            : e(s.status || "-");
-          return `<tr>
-            <td><b>${e(s.shopNumber)}</b></td>
-            <td>${e(s.ejarNumber || "-")}</td>
-            <td>${e(s.startDate || "-")}</td>
-            <td class="${expired ? "text-red" : ""}">${e(s.endDate || "-")}</td>
-            <td>${areaNum > 0 ? areaNum.toLocaleString() : "—"}</td>
-            ${rentCells}
-            <td>${price}</td>
-            <td>${statusTxt}</td>
-          </tr>`;
+    // بطاقات «رأس الكيان» للطباعة — مطابقة للشاشة حرفياً (نفس stmtEntityGroups ونفس النصوص)
+    const stat = (lbl, val, color) => `<td style="border:1px solid #bfdbfe;border-radius:6px;padding:6px;text-align:center;background:#fff">
+        <div style="font-size:10px;color:#64748b;margin-bottom:2px">${lbl}</div>
+        <div style="font-size:12px;font-weight:700;color:${color || '#0f172a'}">${val}</div></td>`;
+    const entityCardsHtml = stmtEntityGroups.length === 0
+      ? `<div class="no-data">لا توجد عقود حالية.</div>`
+      : stmtEntityGroups.map(g => {
+          const single = g.allShops.length === 1;
+          const title = single
+            ? `محل ${e(g.mainShop)}`
+            : `كيان: ${e(g.allShops.map(sn => sn === g.mainShop ? `${sn} (رئيسي)` : sn).join('، '))}`;
+          const shopRows = g.shops.map(sh => `<tr>
+            <td><b>${e(sh.shopNumber)}</b></td>
+            <td>${sh.area > 0 ? sh.area.toLocaleString() + ' م²' : '—'}</td>
+            <td>${shopStatusLabel(sh.status, g.expired)}</td>
+          </tr>`).join('');
+          return `<div style="border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;margin-bottom:12px">
+            <div style="background:#eff6ff;border-bottom:1px solid #bfdbfe;padding:10px">
+              <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+                <span style="font-weight:700;color:#1e3a8a;font-size:13px">🏢 ${title}</span>
+                <span style="font-size:11px;color:#1d4ed8">${single ? 'محل واحد' : g.allShops.length + ' محلات'} · البداية ${e(g.startDate)} · النهاية <span style="${g.expired ? 'color:#dc2626;font-weight:700' : ''}">${e(g.endDate)}</span></span>
+              </div>
+              <table style="width:100%;border-collapse:separate;border-spacing:6px 0;margin-top:8px"><tr>
+                ${stat('إجمالي الإيجار', g.totalAnnualRent.toLocaleString() + ' ر.س')}
+                ${stat('إجمالي المساحة', g.totalArea > 0 ? g.totalArea.toLocaleString() + ' م²' : '—')}
+                ${stat('سعر المتر', fmtPricePerMeter(g.pricePerMeter))}
+                ${stat('المحصّل', g.totalCollected.toLocaleString() + ' ر.س', '#0f766e')}
+                ${stat('المتبقّي', g.totalRemaining.toLocaleString() + ' ر.س', g.totalRemaining > 0 ? '#dc2626' : '#94a3b8')}
+              </tr></table>
+            </div>
+            <div style="padding:10px">
+              <div style="font-size:11px;color:#64748b;font-weight:700;margin-bottom:6px">محلات الكيان:</div>
+              <table><thead><tr><th>رقم المحل</th><th>المساحة (م²)</th><th>الحالة</th></tr></thead><tbody>${shopRows}</tbody></table>
+            </div>
+          </div>`;
         }).join('');
-
-    // ملخّص الكيانات الحالية (مطابق للشاشة): عدد المحلات + إجمالي المساحة + القيمة + سعر متر الكيان
-    const entitySummaryRows = stmtEntityGroups.map(g => {
-      const shopsLabel = g.allShops.map(sn => sn === g.mainShop ? `${sn} (رئيسي)` : sn).join('، ');
-      const price = fmtPricePerMeter(shopPricePerMeter(g.totalAnnualRent, g.totalArea, false));
-      return `<tr>
-        <td><b>${e(shopsLabel)}</b></td>
-        <td>${g.allShops.length}</td>
-        <td>${g.totalArea > 0 ? g.totalArea.toLocaleString() + ' م²' : '—'}</td>
-        <td>${g.totalAnnualRent.toLocaleString()} ر.س</td>
-        <td>${price}</td>
-      </tr>`;
-    }).join('');
 
     const archivedShopsRows = stmtArchivedShops.length === 0
       ? `<tr><td colspan="6" class="no-data">لا توجد عقود مؤرشفة.</td></tr>`
@@ -3891,20 +3899,9 @@ export default function ShubramiSystem() {
             </div>
           </div>
         </div>
-        ${stmtEntityGroups.length > 0 ? `
-        <div class="section">
-          <div class="section-title">🏢 ملخّص الكيانات الحالية</div>
-          <table>
-            <thead><tr><th>محلات الكيان</th><th>عدد المحلات</th><th>إجمالي المساحة</th><th>القيمة الإجمالية للإيجار</th><th>سعر المتر للكيان</th></tr></thead>
-            <tbody>${entitySummaryRows}</tbody>
-          </table>
-        </div>` : ''}
         <div class="section">
           <div class="section-title">📝 العقود الحالية (${stmtCurrentShops.length})</div>
-          <table>
-            <thead><tr><th>رقم المحل</th><th>رقم إيجار</th><th>البداية</th><th>الانتهاء</th><th>المساحة (م²)</th><th>الإيجار السنوي</th><th>المحصّل</th><th>المتبقي</th><th>سعر المتر</th><th>الحالة</th></tr></thead>
-            <tbody>${currentShopsRows}</tbody>
-          </table>
+          ${entityCardsHtml}
         </div>
         <div class="section">
           <div class="section-title">🗄️ العقود المؤرشفة (${stmtArchivedShops.length})</div>
@@ -4898,82 +4895,51 @@ export default function ShubramiSystem() {
                          </div>
                        </div>
 
-                       {stmtEntityGroups.length > 0 && (
-                         <div className="flex flex-col gap-2">
-                           {stmtEntityGroups.map(g => (
-                             <div key={g.entityId} className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs text-blue-800">
-                               <div>🏢 الكيان الحالي: {g.allShops.map(sn => sn === g.mainShop ? `${sn} (رئيسي)` : sn).join('، ')}</div>
-                               <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 pt-2 border-t border-blue-200">
-                                 <span>🏬 عدد المحلات: <b>{g.allShops.length}</b></span>
-                                 <span>📐 إجمالي المساحة: <b>{g.totalArea > 0 ? `${g.totalArea.toLocaleString()} م²` : "—"}</b></span>
-                                 <span>💰 القيمة الإجمالية للإيجار: <b>{g.totalAnnualRent.toLocaleString()} ر.س</b></span>
-                                 <span>📊 سعر المتر للكيان: <b>{fmtPricePerMeter(shopPricePerMeter(g.totalAnnualRent, g.totalArea, false))}</b></span>
-                               </div>
-                             </div>
-                           ))}
-                         </div>
-                       )}
-
-                       {/* العقود الحالية */}
+                       {/* العقود الحالية — بطاقات «رأس الكيان» */}
                        <div>
                          <h4 className="text-sm font-bold text-slate-800 mb-2 border-b border-slate-200 pb-1">📝 العقود الحالية</h4>
-                         <div className="overflow-x-auto rounded-xl border border-slate-300 shadow-sm bg-white">
-                           <table className="w-full text-right text-slate-800 text-xs">
-                             <thead className="bg-slate-200 text-slate-900 border-b border-slate-300">
-                               <tr>
-                                 <th className="p-3.5 font-semibold">رقم المحل</th>
-                                 <th className="p-3.5 font-semibold">رقم عقد إيجار</th>
-                                 <th className="p-3.5 font-semibold">تاريخ البداية</th>
-                                 <th className="p-3.5 font-semibold">تاريخ الانتهاء</th>
-                                 <th className="p-3.5 font-semibold">المساحة (م²)</th>
-                                 <th className="p-3.5 font-semibold">الإيجار السنوي</th>
-                                 <th className="p-3.5 font-semibold">المحصّل</th>
-                                 <th className="p-3.5 font-semibold">المتبقي</th>
-                                 <th className="p-3.5 font-semibold">سعر المتر</th>
-                                 <th className="p-3.5 font-semibold">الحالة</th>
-                               </tr>
-                             </thead>
-                             <tbody>
-                               {stmtCurrentShops.length === 0 ? (
-                                 <tr><td colSpan="10" className="p-5 text-center text-slate-400">لا توجد عقود حالية لهذا المستأجر.</td></tr>
-                               ) : stmtCurrentShops.map((s, i) => {
-                                 const bal = Math.max(0, (s.annualRent || 0) - (s.collected || 0));
-                                 const expired = isContractExpired(s.endDate);
-                                 const mainShop = s.status === "مدمج" && s.entity_id
-                                   ? stmtCurrentShops.find(s2 => s2.entity_id === s.entity_id && s2.status === "مؤجر")
-                                   : null;
-                                 const areaNum = Number(s.area) || 0;
-                                 // سعر المتر الموحّد (نفس دالة كل الشاشات): المدمج → شرطة؛ الكيان → إجمالي ÷ إجمالي؛ الفردي → إيجاره ÷ مساحته.
-                                 const pricePerM = entityPricePerMeter(s, stmtCurrentShops);
-                                 return (
-                                   <tr key={s.id} className={`border-b border-slate-200 hover:bg-slate-50 transition-colors ${i % 2 === 1 ? "bg-slate-50/60" : ""}`}>
-                                     <td className="p-3 font-bold text-slate-900">{s.shopNumber}</td>
-                                     <td className="p-3 font-bold text-blue-700">{s.ejarNumber || "-"}</td>
-                                     <td className="p-3">{s.startDate || "-"}</td>
-                                     <td className={`p-3 ${expired ? "text-red-700 font-bold" : ""}`}>{s.endDate || "-"}</td>
-                                     <td className="p-3">{areaNum > 0 ? areaNum.toLocaleString() : "—"}</td>
-                                     {mainShop ? (
-                                       <td colSpan="3" className="p-3 text-blue-700 font-semibold">🔗 ضمن كيان — محسوب في {mainShop.shopNumber}</td>
-                                     ) : (
-                                       <>
-                                         <td className="p-3">{(s.annualRent || 0).toLocaleString()}</td>
-                                         <td className="p-3 text-teal-700 font-bold">{(s.collected || 0).toLocaleString()}</td>
-                                         <td className={`p-3 font-bold ${bal > 0 ? "text-red-700" : "text-slate-500"}`}>{bal.toLocaleString()}</td>
-                                       </>
-                                     )}
-                                     <td className="p-3 text-slate-600">{fmtPricePerMeter(pricePerM)}</td>
-                                     <td className="p-3">
-                                       {s.status === "مؤجر" && !expired && <span className="bg-teal-100 text-teal-700 border border-teal-200 px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap">✅ ساري</span>}
-                                       {s.status === "مؤجر" && expired && <span className="bg-red-100 text-red-700 border border-red-200 px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap">⏳ منتهي</span>}
-                                       {s.status === "مدمج" && <span className="bg-slate-100 text-slate-600 border border-slate-200 px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap">🔗 مدمج</span>}
-                                       {s.status === "شاغر" && <span className="bg-amber-100 text-amber-700 border border-amber-200 px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap">📭 شاغر</span>}
-                                     </td>
-                                   </tr>
-                                 );
-                               })}
-                             </tbody>
-                           </table>
-                         </div>
+                         {stmtEntityGroups.length === 0 ? (
+                           <div className="p-5 text-center text-slate-400 text-xs bg-white border border-slate-300 rounded-xl">لا توجد عقود حالية لهذا المستأجر.</div>
+                         ) : (
+                           <div className="flex flex-col gap-3">
+                             {stmtEntityGroups.map(g => {
+                               const single = g.allShops.length === 1;
+                               return (
+                                 <div key={g.entityId} className="rounded-xl border border-slate-300 shadow-sm bg-white overflow-hidden">
+                                   {/* رأس الكيان الجامع */}
+                                   <div className="bg-blue-50 border-b border-blue-200 p-3">
+                                     <div className="flex items-center justify-between flex-wrap gap-2">
+                                       <span className="font-bold text-blue-900 text-xs">🏢 {single ? `محل ${g.mainShop}` : `كيان: ${g.allShops.map(sn => sn === g.mainShop ? `${sn} (رئيسي)` : sn).join('، ')}`}</span>
+                                       <span className="text-[11px] text-blue-700">{single ? "محل واحد" : `${g.allShops.length} محلات`} · البداية {g.startDate} · النهاية <span className={g.expired ? "text-red-700 font-bold" : ""}>{g.endDate}</span></span>
+                                     </div>
+                                     <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mt-2">
+                                       <div className="bg-white border border-blue-200 rounded-lg p-2 text-center"><div className="text-[9px] text-slate-500 mb-0.5">إجمالي الإيجار</div><div className="text-xs font-bold text-slate-900">{g.totalAnnualRent.toLocaleString()} ر.س</div></div>
+                                       <div className="bg-white border border-blue-200 rounded-lg p-2 text-center"><div className="text-[9px] text-slate-500 mb-0.5">إجمالي المساحة</div><div className="text-xs font-bold text-slate-900">{g.totalArea > 0 ? `${g.totalArea.toLocaleString()} م²` : "—"}</div></div>
+                                       <div className="bg-white border border-blue-200 rounded-lg p-2 text-center"><div className="text-[9px] text-slate-500 mb-0.5">سعر المتر</div><div className="text-xs font-bold text-slate-900">{fmtPricePerMeter(g.pricePerMeter)}</div></div>
+                                       <div className="bg-white border border-blue-200 rounded-lg p-2 text-center"><div className="text-[9px] text-slate-500 mb-0.5">المحصّل</div><div className="text-xs font-bold text-teal-700">{g.totalCollected.toLocaleString()} ر.س</div></div>
+                                       <div className="bg-white border border-blue-200 rounded-lg p-2 text-center"><div className="text-[9px] text-slate-500 mb-0.5">المتبقّي</div><div className={`text-xs font-bold ${g.totalRemaining > 0 ? "text-red-700" : "text-slate-500"}`}>{g.totalRemaining.toLocaleString()} ر.س</div></div>
+                                     </div>
+                                   </div>
+                                   {/* قائمة محلات الكيان (تفصيل: رقم + مساحة + حالة) */}
+                                   <div className="p-3">
+                                     <div className="text-[10px] text-slate-500 mb-1.5 font-semibold">محلات الكيان:</div>
+                                     <div className="flex flex-col gap-1.5">
+                                       {g.shops.map(sh => (
+                                         <div key={sh.shopNumber} className="flex items-center gap-2 text-xs text-slate-700 border-b border-slate-100 pb-1.5 last:border-0 last:pb-0">
+                                           <span className="font-bold text-slate-900 min-w-[70px]">{sh.shopNumber}</span>
+                                           <span className="text-slate-400">—</span>
+                                           <span className="min-w-[60px]">{sh.area > 0 ? `${sh.area.toLocaleString()} م²` : "—"}</span>
+                                           <span className="text-slate-400">—</span>
+                                           <span>{shopStatusLabel(sh.status, g.expired)}</span>
+                                         </div>
+                                       ))}
+                                     </div>
+                                   </div>
+                                 </div>
+                               );
+                             })}
+                           </div>
+                         )}
                        </div>
 
                        {/* أرشيف العقود السابقة - قابل للطي */}
