@@ -36,6 +36,18 @@ const isContractExpired = (endDate) => {
   return new Date(endDate) < today;
 };
 
+// سعر متر المحل الموحّد (مصدر واحد لكشف حساب المستأجر وجدول إدارة العقود):
+// إيجار المحل ÷ مساحته. المحل المدمج (ثانوي، إيجاره محسوب ضمن الرئيسي) أو بلا مساحة → null (يُعرض شرطة).
+const shopPricePerMeter = (annualRent, area, isMerged) => {
+  const a = Number(area) || 0;
+  if (isMerged || a <= 0) return null;
+  return (Number(annualRent) || 0) / a;
+};
+// تنسيق عرض سعر المتر: رقم بخانتين عشريتين كحدّ أقصى + الوحدة، أو شرطة.
+const fmtPricePerMeter = (v) => v === null || v === undefined
+  ? "—"
+  : `${v.toLocaleString(undefined, { maximumFractionDigits: 2 })} ر.س/م²`;
+
 // ==================== Pagination موحّد لكل الجداول ====================
 function usePagination(items, resetDeps = [], defaultPageSize = 25) {
   const [page, setPage] = useState(1);
@@ -797,6 +809,7 @@ export default function ShubramiSystem() {
 
   const [newContractShops, setNewContractShops] = useState([]);
   const [shopAreas, setShopAreas] = useState({}); // المساحة (م²) لكل محل في العقد الجديد، مفتاحها رقم المحل
+  const [showContractAreaCols, setShowContractAreaCols] = useState(false); // إظهار/إخفاء عمودَي المساحة وسعر المتر في جدول إدارة العقود
   const [shopInputValue, setShopInputValue] = useState("");
   const [newContractTenant, setNewContractTenant] = useState("");
   const [newContractEjarNumber, setNewContractEjarNumber] = useState(""); 
@@ -4577,7 +4590,18 @@ export default function ShubramiSystem() {
                        </select>
                      </div>
                    </div>
-                   
+
+                   <div className="flex justify-end mb-3">
+                     <button
+                       type="button"
+                       onClick={() => setShowContractAreaCols(v => !v)}
+                       className={`flex items-center gap-2 text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors ${showContractAreaCols ? "bg-blue-700 text-white border-blue-700 hover:bg-blue-800" : "bg-white text-blue-700 border-blue-300 hover:bg-blue-50"}`}
+                     >
+                       <span>📐</span>
+                       {showContractAreaCols ? "إخفاء المساحة وسعر المتر" : "إظهار المساحة وسعر المتر"}
+                     </button>
+                   </div>
+
                    <div className="overflow-x-auto rounded-xl border border-slate-300 shadow-sm bg-white">
                      <table className="w-full text-right text-slate-800 text-xs">
                        <thead className="bg-slate-200 text-slate-900 border-b border-slate-300">
@@ -4585,6 +4609,8 @@ export default function ShubramiSystem() {
                            <th className="p-3.5 font-semibold">المستأجر (الكيان)</th>
                            <th className="p-3.5 font-semibold text-blue-700">رقم عقد إيجار</th>
                            <th className="p-3.5 font-semibold">الإيجار السنوي</th>
+                           {showContractAreaCols && <th className="p-3.5 font-semibold">المساحة (م²)</th>}
+                           {showContractAreaCols && <th className="p-3.5 font-semibold">سعر المتر</th>}
                            <th className="p-3.5 font-semibold">البداية</th>
                            <th className="p-3.5 font-semibold">النهاية</th>
                            <th className="p-3.5 font-semibold">المحصل</th>
@@ -4600,6 +4626,8 @@ export default function ShubramiSystem() {
                              <td className="p-3 font-bold text-slate-900">{displayName}</td>
                              <td className="p-3 font-bold text-blue-700">{s.ejarNumber}</td>
                              <td className="p-3">{s.annualRent.toLocaleString()}</td>
+                             {showContractAreaCols && <td className="p-3">{Number(s.area) > 0 ? Number(s.area).toLocaleString() : "—"}</td>}
+                             {showContractAreaCols && <td className="p-3 text-slate-600">{fmtPricePerMeter(shopPricePerMeter(s.annualRent, s.area, s.status === "مدمج"))}</td>}
                              <td className="p-3">{s.startDate}</td>
                              <td className="p-3">{s.endDate}</td>
                              <td className="p-3 text-teal-700 font-bold">{s.collected.toLocaleString()}</td>
@@ -4621,13 +4649,14 @@ export default function ShubramiSystem() {
                            <tr className="bg-slate-200 font-bold border-t-2 border-slate-400 text-slate-900">
                              <td className="p-3" colSpan="2">إجمالي العقود النشطة بالفرز الحالي</td>
                              <td className="p-3">{totalRentSum.toLocaleString()}</td>
+                             {showContractAreaCols && <td className="p-3" colSpan="2"></td>}
                              <td className="p-3" colSpan="2"></td>
                              <td className="p-3 text-teal-700">{totalCollectedSum.toLocaleString()}</td>
                              <td className="p-3 text-red-600">{totalRemainingSum.toLocaleString()}</td>
                              <td className="p-3"></td>
                            </tr>
                          ) : (
-                           <tr><td colSpan="8" className="p-5 text-center text-slate-500">لا توجد سجلات.</td></tr>
+                           <tr><td colSpan={showContractAreaCols ? 10 : 8} className="p-5 text-center text-slate-500">لا توجد سجلات.</td></tr>
                          )}
                        </tbody>
                      </table>
@@ -4830,9 +4859,7 @@ export default function ShubramiSystem() {
                                    ? stmtCurrentShops.find(s2 => s2.entity_id === s.entity_id && s2.status === "مؤجر")
                                    : null;
                                  const areaNum = Number(s.area) || 0;
-                                 const pricePerM = (!mainShop && areaNum > 0)
-                                   ? (s.annualRent || 0) / areaNum
-                                   : null;
+                                 const pricePerM = shopPricePerMeter(s.annualRent, s.area, !!mainShop);
                                  return (
                                    <tr key={s.id} className={`border-b border-slate-200 hover:bg-slate-50 transition-colors ${i % 2 === 1 ? "bg-slate-50/60" : ""}`}>
                                      <td className="p-3 font-bold text-slate-900">{s.shopNumber}</td>
@@ -4849,7 +4876,7 @@ export default function ShubramiSystem() {
                                          <td className={`p-3 font-bold ${bal > 0 ? "text-red-700" : "text-slate-500"}`}>{bal.toLocaleString()}</td>
                                        </>
                                      )}
-                                     <td className="p-3 text-slate-600">{pricePerM !== null ? `${pricePerM.toLocaleString(undefined, { maximumFractionDigits: 2 })} ر.س/م²` : "—"}</td>
+                                     <td className="p-3 text-slate-600">{fmtPricePerMeter(pricePerM)}</td>
                                      <td className="p-3">
                                        {s.status === "مؤجر" && !expired && <span className="bg-teal-100 text-teal-700 border border-teal-200 px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap">✅ ساري</span>}
                                        {s.status === "مؤجر" && expired && <span className="bg-red-100 text-red-700 border border-red-200 px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap">⏳ منتهي</span>}
