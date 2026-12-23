@@ -67,6 +67,9 @@ const entityPricePerMeter = (shop, pool) => {
   const totalArea = members.reduce((sum, s) => sum + (Number(s.area) || 0), 0);
   return shopPricePerMeter(totalRent, totalArea, false);
 };
+// إجمالي مساحة كيان محلٍ ما (مجموع مساحات كل أعضائه) — للمحل الفردي = مساحته.
+const entityTotalArea = (shop, pool) =>
+  entityMembersOf(shop, pool).reduce((sum, s) => sum + (Number(s.area) || 0), 0);
 
 // ==================== Pagination موحّد لكل الجداول ====================
 function usePagination(items, resetDeps = [], defaultPageSize = 25) {
@@ -3547,7 +3550,7 @@ export default function ShubramiSystem() {
         <td><b>${displayName}</b></td>
         <td>${e(s.ejarNumber)}</td>
         <td>${s.annualRent.toLocaleString()} ريال</td>
-        ${showContractAreaCols ? `<td>${Number(s.area) > 0 ? Number(s.area).toLocaleString() : '—'}</td><td>${fmtPricePerMeter(entityPricePerMeter(s, shopsDB))}</td>` : ''}
+        ${showContractAreaCols ? `<td>${entityTotalArea(s, shopsDB) > 0 ? entityTotalArea(s, shopsDB).toLocaleString() : '—'}</td><td>${fmtPricePerMeter(entityPricePerMeter(s, shopsDB))}</td>` : ''}
         <td>${e(s.startDate)}</td>
         <td>${e(s.endDate)}</td>
         <td class="text-teal">${s.collected.toLocaleString()} ريال</td>
@@ -4668,7 +4671,7 @@ export default function ShubramiSystem() {
                              <td className="p-3 font-bold text-slate-900">{displayName}</td>
                              <td className="p-3 font-bold text-blue-700">{s.ejarNumber}</td>
                              <td className="p-3">{s.annualRent.toLocaleString()}</td>
-                             {showContractAreaCols && <td className="p-3">{Number(s.area) > 0 ? Number(s.area).toLocaleString() : "—"}</td>}
+                             {showContractAreaCols && <td className="p-3">{entityTotalArea(s, shopsDB) > 0 ? entityTotalArea(s, shopsDB).toLocaleString() : "—"}</td>}
                              {showContractAreaCols && <td className="p-3 text-slate-600">{fmtPricePerMeter(entityPricePerMeter(s, shopsDB))}</td>}
                              <td className="p-3">{s.startDate}</td>
                              <td className="p-3">{s.endDate}</td>
