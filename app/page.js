@@ -3507,6 +3507,7 @@ export default function ShubramiSystem() {
         <td><b>${displayName}</b></td>
         <td>${e(s.ejarNumber)}</td>
         <td>${s.annualRent.toLocaleString()} ريال</td>
+        ${showContractAreaCols ? `<td>${Number(s.area) > 0 ? Number(s.area).toLocaleString() : '—'}</td><td>${fmtPricePerMeter(shopPricePerMeter(s.annualRent, s.area, s.status === "مدمج"))}</td>` : ''}
         <td>${e(s.startDate)}</td>
         <td>${e(s.endDate)}</td>
         <td class="text-teal">${s.collected.toLocaleString()} ريال</td>
@@ -3517,11 +3518,12 @@ export default function ShubramiSystem() {
     const content = `
       <div class="section">
         <table>
-          <thead><tr><th>المستأجر (الكيان)</th><th>رقم عقد إيجار</th><th>الإيجار السنوي</th><th>بداية العقد</th><th>نهاية العقد</th><th>إجمالي المحصّل</th><th>المتبقي من الإيجار</th><th>حالة العقد</th></tr></thead>
+          <thead><tr><th>المستأجر (الكيان)</th><th>رقم عقد إيجار</th><th>الإيجار السنوي</th>${showContractAreaCols ? '<th>المساحة (م²)</th><th>سعر المتر</th>' : ''}<th>بداية العقد</th><th>نهاية العقد</th><th>إجمالي المحصّل</th><th>المتبقي من الإيجار</th><th>حالة العقد</th></tr></thead>
           <tbody>${rows}</tbody>
           <tfoot class="total-row"><tr>
             <td colspan="2">المجموع الكلي (${mainShops.length} محل)</td>
             <td>${sumRent.toLocaleString()} ريال</td>
+            ${showContractAreaCols ? '<td colspan="2"></td>' : ''}
             <td colspan="2"></td>
             <td class="text-teal">${sumCollected.toLocaleString()} ريال</td>
             <td class="text-red">${sumRemaining.toLocaleString()} ريال</td>
