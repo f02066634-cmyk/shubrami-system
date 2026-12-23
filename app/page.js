@@ -3766,22 +3766,36 @@ export default function ShubramiSystem() {
     const e = escapeHtml;
 
     const currentShopsRows = stmtCurrentShops.length === 0
-      ? `<tr><td colspan="9" class="no-data">لا توجد عقود حالية.</td></tr>`
+      ? `<tr><td colspan="10" class="no-data">لا توجد عقود حالية.</td></tr>`
       : stmtCurrentShops.map(s => {
           const bal = Math.max(0, (s.annualRent || 0) - (s.collected || 0));
           const expired = isContractExpired(s.endDate);
+          // نفس منطق الشاشة حرفياً: المحل المدمج يُنسب إلى رئيسي كيانه
+          const mainShop = s.status === "مدمج" && s.entity_id
+            ? stmtCurrentShops.find(s2 => s2.entity_id === s.entity_id && s2.status === "مؤجر")
+            : null;
           const areaNum = Number(s.area) || 0; // المساحة المنفردة لكل محل (كما الشاشة)
           const price = fmtPricePerMeter(entityPricePerMeter(s, stmtCurrentShops)); // سعر الكيان للرئيسي، المدمج شرطة
+          // خلايا الإيجار/المحصّل/المتبقي: للمدمج خلية واحدة «ضمن كيان» (نفس نص الشاشة)
+          const rentCells = mainShop
+            ? `<td colspan="3" class="text-blue">🔗 ضمن كيان — محسوب في ${e(mainShop.shopNumber)}</td>`
+            : `<td>${(s.annualRent || 0).toLocaleString()} ريال</td>
+               <td class="text-teal">${(s.collected || 0).toLocaleString()} ريال</td>
+               <td class="${bal > 0 ? "text-red" : "text-gray"}">${bal.toLocaleString()} ريال</td>`;
+          // الحالة: نفس نصوص الشاشة
+          const statusTxt = s.status === "مؤجر" ? (expired ? "⏳ منتهي" : "✅ ساري")
+            : s.status === "مدمج" ? "🔗 مدمج"
+            : s.status === "شاغر" ? "📭 شاغر"
+            : e(s.status || "-");
           return `<tr>
             <td><b>${e(s.shopNumber)}</b></td>
             <td>${e(s.ejarNumber || "-")}</td>
             <td>${e(s.startDate || "-")}</td>
             <td class="${expired ? "text-red" : ""}">${e(s.endDate || "-")}</td>
             <td>${areaNum > 0 ? areaNum.toLocaleString() : "—"}</td>
-            <td>${(s.annualRent || 0).toLocaleString()} ريال</td>
-            <td class="text-teal">${(s.collected || 0).toLocaleString()} ريال</td>
-            <td class="${bal > 0 ? "text-red" : "text-gray"}">${bal.toLocaleString()} ريال</td>
+            ${rentCells}
             <td>${price}</td>
+            <td>${statusTxt}</td>
           </tr>`;
         }).join('');
 
@@ -3888,7 +3902,7 @@ export default function ShubramiSystem() {
         <div class="section">
           <div class="section-title">📝 العقود الحالية (${stmtCurrentShops.length})</div>
           <table>
-            <thead><tr><th>رقم المحل</th><th>رقم إيجار</th><th>البداية</th><th>الانتهاء</th><th>المساحة (م²)</th><th>الإيجار السنوي</th><th>المحصّل</th><th>المتبقي</th><th>سعر المتر</th></tr></thead>
+            <thead><tr><th>رقم المحل</th><th>رقم إيجار</th><th>البداية</th><th>الانتهاء</th><th>المساحة (م²)</th><th>الإيجار السنوي</th><th>المحصّل</th><th>المتبقي</th><th>سعر المتر</th><th>الحالة</th></tr></thead>
             <tbody>${currentShopsRows}</tbody>
           </table>
         </div>
