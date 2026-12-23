@@ -48,6 +48,26 @@ const fmtPricePerMeter = (v) => v === null || v === undefined
   ? "—"
   : `${v.toLocaleString(undefined, { maximumFractionDigits: 2 })} ر.س/م²`;
 
+// ===== مصدر واحد لحساب الكيان (يُستخدم في كل الشاشات والطباعات) =====
+// أعضاء كيان محلٍ ما: المحلات الحالية (غير المؤرشفة) التي تشارك نفس entity_id
+// أو ترد ضمن groupShops للمحل الرئيسي — ديناميكياً لأي عدد محلات بلا حد.
+const entityMembersOf = (shop, pool) => {
+  const nums = (shop.isGroupMain && Array.isArray(shop.groupShops) && shop.groupShops.length)
+    ? shop.groupShops
+    : [shop.shopNumber];
+  return pool.filter(s => !String(s.status || "").includes("أرشيف")
+    && (s.entity_id === shop.entity_id || nums.includes(s.shopNumber)));
+};
+// سعر متر الكيان الموحّد لصف محل: المدمج → null (شرطة)؛ وإلا إجمالي إيجار الكيان
+// ÷ إجمالي مساحة كل محلاته (رئيسي + كل المدمجة). للمحل الفردي = إيجاره ÷ مساحته.
+const entityPricePerMeter = (shop, pool) => {
+  if (shop.status === "مدمج") return null;
+  const members = entityMembersOf(shop, pool);
+  const totalRent = members.reduce((sum, s) => sum + (s.annualRent || 0), 0);
+  const totalArea = members.reduce((sum, s) => sum + (Number(s.area) || 0), 0);
+  return shopPricePerMeter(totalRent, totalArea, false);
+};
+
 // ==================== Pagination موحّد لكل الجداول ====================
 function usePagination(items, resetDeps = [], defaultPageSize = 25) {
   const [page, setPage] = useState(1);
@@ -3205,11 +3225,7 @@ export default function ShubramiSystem() {
     // المحلات الرئيسية (واجهة الكيان) تقود التجميع؛ أعضاؤها = نفس entity_id أو ضمن groupShops
     stmtCurrentShops.filter(s => s.status === "مؤجر").forEach(main => {
       if (used.has(main.id)) return;
-      const memberNums = (main.isGroupMain && Array.isArray(main.groupShops) && main.groupShops.length)
-        ? main.groupShops
-        : [main.shopNumber];
-      const members = stmtCurrentShops.filter(s =>
-        !used.has(s.id) && (s.entity_id === main.entity_id || memberNums.includes(s.shopNumber)));
+      const members = entityMembersOf(main, stmtCurrentShops).filter(s => !used.has(s.id));
       pushGroup(main.entity_id, main.shopNumber, members);
     });
     // أي محلات حالية لم تُضمّ لأي رئيسي (نادر) → تُجمّع حسب entity_id كما السابق
@@ -3531,7 +3547,7 @@ export default function ShubramiSystem() {
         <td><b>${displayName}</b></td>
         <td>${e(s.ejarNumber)}</td>
         <td>${s.annualRent.toLocaleString()} ريال</td>
-        ${showContractAreaCols ? `<td>${Number(s.area) > 0 ? Number(s.area).toLocaleString() : '—'}</td><td>${fmtPricePerMeter(shopPricePerMeter(s.annualRent, s.area, s.status === "مدمج"))}</td>` : ''}
+        ${showContractAreaCols ? `<td>${Number(s.area) > 0 ? Number(s.area).toLocaleString() : '—'}</td><td>${fmtPricePerMeter(entityPricePerMeter(s, shopsDB))}</td>` : ''}
         <td>${e(s.startDate)}</td>
         <td>${e(s.endDate)}</td>
         <td class="text-teal">${s.collected.toLocaleString()} ريال</td>
@@ -4653,7 +4669,7 @@ export default function ShubramiSystem() {
                              <td className="p-3 font-bold text-blue-700">{s.ejarNumber}</td>
                              <td className="p-3">{s.annualRent.toLocaleString()}</td>
                              {showContractAreaCols && <td className="p-3">{Number(s.area) > 0 ? Number(s.area).toLocaleString() : "—"}</td>}
-                             {showContractAreaCols && <td className="p-3 text-slate-600">{fmtPricePerMeter(shopPricePerMeter(s.annualRent, s.area, s.status === "مدمج"))}</td>}
+                             {showContractAreaCols && <td className="p-3 text-slate-600">{fmtPricePerMeter(entityPricePerMeter(s, shopsDB))}</td>}
                              <td className="p-3">{s.startDate}</td>
                              <td className="p-3">{s.endDate}</td>
                              <td className="p-3 text-teal-700 font-bold">{s.collected.toLocaleString()}</td>
@@ -4885,14 +4901,8 @@ export default function ShubramiSystem() {
                                    ? stmtCurrentShops.find(s2 => s2.entity_id === s.entity_id && s2.status === "مؤجر")
                                    : null;
                                  const areaNum = Number(s.area) || 0;
-                                 // سعر المتر: المدمج → شرطة؛ صف كيان متعدد المحلات → سعر الكيان الموحّد
-                                 // (إجمالي الإيجار ÷ إجمالي المساحة، نفس قيمة الملخّص)؛ الفردي → إيجاره ÷ مساحته.
-                                 const entityGrp = stmtEntityGroups.find(g => g.allShops.includes(s.shopNumber));
-                                 const pricePerM = s.status === "مدمج"
-                                   ? null
-                                   : (entityGrp && entityGrp.allShops.length > 1)
-                                     ? shopPricePerMeter(entityGrp.totalAnnualRent, entityGrp.totalArea, false)
-                                     : shopPricePerMeter(s.annualRent, s.area, false);
+                                 // سعر المتر الموحّد (نفس دالة كل الشاشات): المدمج → شرطة؛ الكيان → إجمالي ÷ إجمالي؛ الفردي → إيجاره ÷ مساحته.
+                                 const pricePerM = entityPricePerMeter(s, stmtCurrentShops);
                                  return (
                                    <tr key={s.id} className={`border-b border-slate-200 hover:bg-slate-50 transition-colors ${i % 2 === 1 ? "bg-slate-50/60" : ""}`}>
                                      <td className="p-3 font-bold text-slate-900">{s.shopNumber}</td>
