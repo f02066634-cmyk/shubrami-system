@@ -3185,17 +3185,41 @@ export default function ShubramiSystem() {
   const stmtCurrentShops = stmtTenant
     ? shopsDB.filter(s => !s.status.includes("أرشيف") && s.entity_id && stmtActiveEntityIds.includes(s.entity_id))
     : [];
-  const stmtEntityGroups = stmtActiveEntityIds.map(eid => {
-    const members = stmtCurrentShops.filter(s => s.entity_id === eid);
-    const main = members.find(s => s.status === "مؤجر");
-    return {
-      entityId: eid,
-      mainShop: main?.shopNumber || null,
-      allShops: members.map(s => s.shopNumber),
-      totalAnnualRent: members.reduce((sum, s) => sum + (s.annualRent || 0), 0),
-      totalArea: members.reduce((sum, s) => sum + (Number(s.area) || 0), 0),
+  // تجميع كيانات المستأجر لملخّص كشف الحساب: نجمّع عبر المحل الرئيسي + قائمة groupShops
+  // (لا عبر entity_id وحده) كي تُحتسب كل محلات الكيان — رئيسي + كل المدمجة — في إجمالي
+  // المساحة وعددها وسعر المتر، حتى لو اختلف entity_id لمحلٍ مدمج (بيانات قديمة/مدمجة).
+  const stmtEntityGroups = (() => {
+    if (!stmtTenant) return [];
+    const used = new Set();
+    const out = [];
+    const pushGroup = (entityId, mainShop, members) => {
+      members.forEach(s => used.add(s.id));
+      out.push({
+        entityId,
+        mainShop,
+        allShops: members.map(s => s.shopNumber),
+        totalAnnualRent: members.reduce((sum, s) => sum + (s.annualRent || 0), 0),
+        totalArea: members.reduce((sum, s) => sum + (Number(s.area) || 0), 0),
+      });
     };
-  });
+    // المحلات الرئيسية (واجهة الكيان) تقود التجميع؛ أعضاؤها = نفس entity_id أو ضمن groupShops
+    stmtCurrentShops.filter(s => s.status === "مؤجر").forEach(main => {
+      if (used.has(main.id)) return;
+      const memberNums = (main.isGroupMain && Array.isArray(main.groupShops) && main.groupShops.length)
+        ? main.groupShops
+        : [main.shopNumber];
+      const members = stmtCurrentShops.filter(s =>
+        !used.has(s.id) && (s.entity_id === main.entity_id || memberNums.includes(s.shopNumber)));
+      pushGroup(main.entity_id, main.shopNumber, members);
+    });
+    // أي محلات حالية لم تُضمّ لأي رئيسي (نادر) → تُجمّع حسب entity_id كما السابق
+    const leftover = stmtCurrentShops.filter(s => !used.has(s.id));
+    [...new Set(leftover.map(s => s.entity_id))].forEach(eid => {
+      const members = leftover.filter(s => s.entity_id === eid);
+      pushGroup(eid, members.find(s => s.status === "مؤجر")?.shopNumber || null, members);
+    });
+    return out;
+  })();
   const stmtArchivedShops = stmtTenant
     ? shopsDB
         .filter(s => s.status.includes("أرشيف") && (s.tenant || "").trim() === stmtTenant)
