@@ -3766,20 +3766,37 @@ export default function ShubramiSystem() {
     const e = escapeHtml;
 
     const currentShopsRows = stmtCurrentShops.length === 0
-      ? `<tr><td colspan="7" class="no-data">لا توجد عقود حالية.</td></tr>`
+      ? `<tr><td colspan="9" class="no-data">لا توجد عقود حالية.</td></tr>`
       : stmtCurrentShops.map(s => {
           const bal = Math.max(0, (s.annualRent || 0) - (s.collected || 0));
           const expired = isContractExpired(s.endDate);
+          const areaNum = Number(s.area) || 0; // المساحة المنفردة لكل محل (كما الشاشة)
+          const price = fmtPricePerMeter(entityPricePerMeter(s, stmtCurrentShops)); // سعر الكيان للرئيسي، المدمج شرطة
           return `<tr>
             <td><b>${e(s.shopNumber)}</b></td>
             <td>${e(s.ejarNumber || "-")}</td>
             <td>${e(s.startDate || "-")}</td>
             <td class="${expired ? "text-red" : ""}">${e(s.endDate || "-")}</td>
+            <td>${areaNum > 0 ? areaNum.toLocaleString() : "—"}</td>
             <td>${(s.annualRent || 0).toLocaleString()} ريال</td>
             <td class="text-teal">${(s.collected || 0).toLocaleString()} ريال</td>
             <td class="${bal > 0 ? "text-red" : "text-gray"}">${bal.toLocaleString()} ريال</td>
+            <td>${price}</td>
           </tr>`;
         }).join('');
+
+    // ملخّص الكيانات الحالية (مطابق للشاشة): عدد المحلات + إجمالي المساحة + القيمة + سعر متر الكيان
+    const entitySummaryRows = stmtEntityGroups.map(g => {
+      const shopsLabel = g.allShops.map(sn => sn === g.mainShop ? `${sn} (رئيسي)` : sn).join('، ');
+      const price = fmtPricePerMeter(shopPricePerMeter(g.totalAnnualRent, g.totalArea, false));
+      return `<tr>
+        <td><b>${e(shopsLabel)}</b></td>
+        <td>${g.allShops.length}</td>
+        <td>${g.totalArea > 0 ? g.totalArea.toLocaleString() + ' م²' : '—'}</td>
+        <td>${g.totalAnnualRent.toLocaleString()} ر.س</td>
+        <td>${price}</td>
+      </tr>`;
+    }).join('');
 
     const archivedShopsRows = stmtArchivedShops.length === 0
       ? `<tr><td colspan="6" class="no-data">لا توجد عقود مؤرشفة.</td></tr>`
@@ -3860,10 +3877,18 @@ export default function ShubramiSystem() {
             </div>
           </div>
         </div>
+        ${stmtEntityGroups.length > 0 ? `
+        <div class="section">
+          <div class="section-title">🏢 ملخّص الكيانات الحالية</div>
+          <table>
+            <thead><tr><th>محلات الكيان</th><th>عدد المحلات</th><th>إجمالي المساحة</th><th>القيمة الإجمالية للإيجار</th><th>سعر المتر للكيان</th></tr></thead>
+            <tbody>${entitySummaryRows}</tbody>
+          </table>
+        </div>` : ''}
         <div class="section">
           <div class="section-title">📝 العقود الحالية (${stmtCurrentShops.length})</div>
           <table>
-            <thead><tr><th>رقم المحل</th><th>رقم إيجار</th><th>البداية</th><th>الانتهاء</th><th>الإيجار السنوي</th><th>المحصّل</th><th>المتبقي</th></tr></thead>
+            <thead><tr><th>رقم المحل</th><th>رقم إيجار</th><th>البداية</th><th>الانتهاء</th><th>المساحة (م²)</th><th>الإيجار السنوي</th><th>المحصّل</th><th>المتبقي</th><th>سعر المتر</th></tr></thead>
             <tbody>${currentShopsRows}</tbody>
           </table>
         </div>
