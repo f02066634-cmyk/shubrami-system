@@ -795,8 +795,9 @@ export default function ShubramiSystem() {
   const [filterReceiptYear, setFilterReceiptYear] = useState("الكل");
   const [searchReceipt, setSearchReceipt] = useState(""); 
 
-  const [newContractShops, setNewContractShops] = useState([]); 
-  const [shopInputValue, setShopInputValue] = useState(""); 
+  const [newContractShops, setNewContractShops] = useState([]);
+  const [shopAreas, setShopAreas] = useState({}); // المساحة (م²) لكل محل في العقد الجديد، مفتاحها رقم المحل
+  const [shopInputValue, setShopInputValue] = useState("");
   const [newContractTenant, setNewContractTenant] = useState("");
   const [newContractEjarNumber, setNewContractEjarNumber] = useState(""); 
   const [newContractRent, setNewContractRent] = useState("");
@@ -927,7 +928,7 @@ export default function ShubramiSystem() {
       const generatedShops = Array.from({ length: 166 }, (_, i) => ({
         id: `row-${i + 1}`,
         shopNumber: `محل ${i + 1}`,
-        area: 60,
+        area: null,
         status: "شاغر",
         tenant: "-",
         ejarNumber: "-",
@@ -1464,7 +1465,10 @@ export default function ShubramiSystem() {
       setShopInputValue("");
     }
   };
-  const removeShopTag = (shopNum) => setNewContractShops(newContractShops.filter(s => s !== shopNum));
+  const removeShopTag = (shopNum) => {
+    setNewContractShops(newContractShops.filter(s => s !== shopNum));
+    setShopAreas(prev => { const next = { ...prev }; delete next[shopNum]; return next; });
+  };
 
   const handleNewContract = async (e) => {
     e.preventDefault();
@@ -1493,6 +1497,10 @@ export default function ShubramiSystem() {
         p_start_date:  newContractStart,
         p_end_date:    newContractEnd,
         p_annual_rent: Number(newContractRent),
+        p_areas:       newContractShops.map(sn => {
+          const a = shopAreas[sn];
+          return (a === undefined || a === null || String(a).trim() === "") ? null : Number(a);
+        }),
       });
 
       if (rpcErr) {
@@ -1501,7 +1509,7 @@ export default function ShubramiSystem() {
 
       setShopsDB(shopsDB.map(s => rpcData.updated_shops.find(u => u.id === s.id) || s));
 
-      setNewContractShops([]); setShopInputValue(""); setNewContractTenant(""); setNewContractEjarNumber("");
+      setNewContractShops([]); setShopAreas({}); setShopInputValue(""); setNewContractTenant(""); setNewContractEjarNumber("");
       setNewContractRent(""); setNewContractStart(""); setNewContractEnd("");
       showToast(`تم حفظ العقد واعتماد الكيان الموحد بنجاح دون المساس بالأرشيف التاريخي!`, "success");
     } finally {
@@ -3172,6 +3180,7 @@ export default function ShubramiSystem() {
       mainShop: main?.shopNumber || null,
       allShops: members.map(s => s.shopNumber),
       totalAnnualRent: members.reduce((sum, s) => sum + (s.annualRent || 0), 0),
+      totalArea: members.reduce((sum, s) => sum + (Number(s.area) || 0), 0),
     };
   });
   const stmtArchivedShops = stmtTenant
@@ -4369,11 +4378,20 @@ export default function ShubramiSystem() {
                      <form onSubmit={handleNewContract} className="grid grid-cols-1 md:grid-cols-2 gap-6">
                        <div className="md:col-span-2 bg-slate-50 p-4 rounded-xl border border-slate-300">
                          <label className="block mb-1.5 font-bold text-blue-800 text-sm">المحلات المشمولة في العقد (التأجير المجمع الذكي):</label>
-                         <p className="text-xs text-slate-500 mb-2">اكتب رقم المحل واضغط Enter لإضافته للمجموعة. (المحل الأول سيكون هو الواجهة المحاسبية للعقد).</p>
+                         <p className="text-xs text-slate-500 mb-2">اكتب رقم المحل واضغط Enter لإضافته للمجموعة، ثم أدخل مساحته (م²). (المحل الأول سيكون هو الواجهة المحاسبية للعقد).</p>
                          <div className="flex flex-wrap gap-2 p-2 border border-slate-400 rounded-lg bg-white focus-within:border-blue-700 transition-colors min-h-[46px] items-center">
                             {newContractShops.map(shop => (
-                              <span key={shop} className="bg-blue-100 text-blue-800 text-xs font-bold px-2 py-1.5 rounded flex items-center gap-1 shadow-sm">
-                                {shop} <button type="button" onClick={() => removeShopTag(shop)} className="text-blue-600 hover:text-red-600 font-bold ml-1">&times;</button>
+                              <span key={shop} className="bg-blue-100 text-blue-800 text-xs font-bold px-2 py-1.5 rounded flex items-center gap-1.5 shadow-sm">
+                                محل {shop}
+                                <input
+                                  type="number" min="0" step="any"
+                                  className="w-16 text-[11px] rounded border border-blue-300 px-1.5 py-0.5 bg-white text-slate-800 outline-none focus:border-blue-600 font-semibold"
+                                  placeholder="م²"
+                                  value={shopAreas[shop] ?? ""}
+                                  onChange={(e) => setShopAreas(prev => ({ ...prev, [shop]: e.target.value }))}
+                                />
+                                <span className="text-[10px] text-blue-500 font-normal">م²</span>
+                                <button type="button" onClick={() => removeShopTag(shop)} className="text-blue-600 hover:text-red-600 font-bold ml-1">&times;</button>
                               </span>
                             ))}
                             <input 
@@ -4771,7 +4789,13 @@ export default function ShubramiSystem() {
                          <div className="flex flex-col gap-2">
                            {stmtEntityGroups.map(g => (
                              <div key={g.entityId} className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs text-blue-800">
-                               🏢 الكيان الحالي: {g.allShops.map(sn => sn === g.mainShop ? `${sn} (رئيسي)` : sn).join('، ')} — الإيجار السنوي الكلي: <b>{g.totalAnnualRent.toLocaleString()} ر.س</b>
+                               <div>🏢 الكيان الحالي: {g.allShops.map(sn => sn === g.mainShop ? `${sn} (رئيسي)` : sn).join('، ')}</div>
+                               <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 pt-2 border-t border-blue-200">
+                                 <span>🏬 عدد المحلات: <b>{g.allShops.length}</b></span>
+                                 <span>📐 إجمالي المساحة: <b>{g.totalArea > 0 ? `${g.totalArea.toLocaleString()} م²` : "—"}</b></span>
+                                 <span>💰 القيمة الإجمالية للإيجار: <b>{g.totalAnnualRent.toLocaleString()} ر.س</b></span>
+                                 <span>📊 سعر المتر للكيان: <b>{g.totalArea > 0 ? `${(g.totalAnnualRent / g.totalArea).toLocaleString(undefined, { maximumFractionDigits: 2 })} ر.س/م²` : "—"}</b></span>
+                               </div>
                              </div>
                            ))}
                          </div>
@@ -4788,20 +4812,26 @@ export default function ShubramiSystem() {
                                  <th className="p-3.5 font-semibold">رقم عقد إيجار</th>
                                  <th className="p-3.5 font-semibold">تاريخ البداية</th>
                                  <th className="p-3.5 font-semibold">تاريخ الانتهاء</th>
+                                 <th className="p-3.5 font-semibold">المساحة (م²)</th>
                                  <th className="p-3.5 font-semibold">الإيجار السنوي</th>
                                  <th className="p-3.5 font-semibold">المحصّل</th>
                                  <th className="p-3.5 font-semibold">المتبقي</th>
+                                 <th className="p-3.5 font-semibold">سعر المتر</th>
                                  <th className="p-3.5 font-semibold">الحالة</th>
                                </tr>
                              </thead>
                              <tbody>
                                {stmtCurrentShops.length === 0 ? (
-                                 <tr><td colSpan="8" className="p-5 text-center text-slate-400">لا توجد عقود حالية لهذا المستأجر.</td></tr>
+                                 <tr><td colSpan="10" className="p-5 text-center text-slate-400">لا توجد عقود حالية لهذا المستأجر.</td></tr>
                                ) : stmtCurrentShops.map((s, i) => {
                                  const bal = Math.max(0, (s.annualRent || 0) - (s.collected || 0));
                                  const expired = isContractExpired(s.endDate);
                                  const mainShop = s.status === "مدمج" && s.entity_id
                                    ? stmtCurrentShops.find(s2 => s2.entity_id === s.entity_id && s2.status === "مؤجر")
+                                   : null;
+                                 const areaNum = Number(s.area) || 0;
+                                 const pricePerM = (!mainShop && areaNum > 0)
+                                   ? (s.annualRent || 0) / areaNum
                                    : null;
                                  return (
                                    <tr key={s.id} className={`border-b border-slate-200 hover:bg-slate-50 transition-colors ${i % 2 === 1 ? "bg-slate-50/60" : ""}`}>
@@ -4809,6 +4839,7 @@ export default function ShubramiSystem() {
                                      <td className="p-3 font-bold text-blue-700">{s.ejarNumber || "-"}</td>
                                      <td className="p-3">{s.startDate || "-"}</td>
                                      <td className={`p-3 ${expired ? "text-red-700 font-bold" : ""}`}>{s.endDate || "-"}</td>
+                                     <td className="p-3">{areaNum > 0 ? areaNum.toLocaleString() : "—"}</td>
                                      {mainShop ? (
                                        <td colSpan="3" className="p-3 text-blue-700 font-semibold">🔗 ضمن كيان — محسوب في {mainShop.shopNumber}</td>
                                      ) : (
@@ -4818,6 +4849,7 @@ export default function ShubramiSystem() {
                                          <td className={`p-3 font-bold ${bal > 0 ? "text-red-700" : "text-slate-500"}`}>{bal.toLocaleString()}</td>
                                        </>
                                      )}
+                                     <td className="p-3 text-slate-600">{pricePerM !== null ? `${pricePerM.toLocaleString(undefined, { maximumFractionDigits: 2 })} ر.س/م²` : "—"}</td>
                                      <td className="p-3">
                                        {s.status === "مؤجر" && !expired && <span className="bg-teal-100 text-teal-700 border border-teal-200 px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap">✅ ساري</span>}
                                        {s.status === "مؤجر" && expired && <span className="bg-red-100 text-red-700 border border-red-200 px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap">⏳ منتهي</span>}

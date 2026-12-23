@@ -691,7 +691,7 @@ $function$;
 -- ---------------------------------------------------------------------------
 -- rpc_new_contract(...) — إنشاء عقد جديد لكيان (مع فحص تعارض التواريخ الأرشيفية)
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.rpc_new_contract(p_shop_ids text[], p_tenant text, p_ejar_number text, p_start_date text, p_end_date text, p_annual_rent numeric)
+CREATE OR REPLACE FUNCTION public.rpc_new_contract(p_shop_ids text[], p_tenant text, p_ejar_number text, p_start_date text, p_end_date text, p_annual_rent numeric, p_areas numeric[] DEFAULT NULL::numeric[])
  RETURNS jsonb
  LANGUAGE plpgsql
  SET search_path TO 'public'
@@ -759,6 +759,7 @@ begin
            "startDate"     = p_start_date,
            "endDate"       = p_end_date,
            collected       = 0,
+           area            = coalesce(p_areas[v_idx + 1], area),
            "isGroupMain"   = case when v_group_count > 1 then v_is_main else false end,
            "groupShops"    = case when v_group_count > 1 then to_jsonb(v_shop_numbers) else null end,
            entity_id       = v_entity_id,
@@ -888,7 +889,7 @@ begin
     values (
       v_new_id,
       v_shop."shopNumber",
-      60,  -- عيب area:60 الثابت محفوظ كما هو بقرار صريح
+      v_shop.area,  -- حمل المساحة الحقيقية للمحل بدل الرقم الثابت 60
       case when v_is_main then 'مؤجر' else 'مدمج' end,
       p_tenant,
       p_ejar_number,
@@ -1027,7 +1028,7 @@ begin
     values (
       v_new_id,
       v_shop."shopNumber",
-      coalesce(v_shop.area, 60),
+      v_shop.area,  -- حمل المساحة الحقيقية (لا تلفيق 60 عند NULL)
       'شاغر',
       '-', '-',
       coalesce(v_shop."annualRent", 15000),
